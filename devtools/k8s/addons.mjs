@@ -1,7 +1,8 @@
 // What the cluster itself has, beside what we deploy into it (docs/adr/0031): the controller
 // of the Gateway API, and what gives a Service of type LoadBalancer an address. `pnpm k8s:up`
 // installs both; safe to repeat.
-import { attempt, attemptKubectl, CLUSTER, kubectl, read, run } from './shell.mjs';
+import { installRelease } from './install.mjs';
+import { attempt, attemptKubectl, CLUSTER, read, run } from './shell.mjs';
 
 /** Its compatibility matrix names the Kubernetes version of kind.yaml. */
 const ENVOY_GATEWAY = 'v1.10.0';
@@ -14,24 +15,14 @@ const PROVIDER_IMAGE =
   'registry.k8s.io/cloud-provider-kind/cloud-controller-manager:v0.12.0@sha256:1b97632e5dfec8f83c7e970cf18cedb9e6b707e272011d712cabf6ab59d323c9';
 const PROVIDER_LABEL = 'io.x-k8s.cloud-provider-kind';
 
-/**
- * The manifest of the release, which brings the CRDs of the Gateway API. Server-side: the CRDs
- * are larger than the annotation a client-side apply would keep them in.
- */
-export function installGateway() {
-  const deployment = ['deployment/envoy-gateway', '--namespace', ENVOY_GATEWAY_NAMESPACE];
-  const { status, stdout } = attemptKubectl([
-    ...['get', ...deployment],
-    ...['--output', 'jsonpath={.spec.template.spec.containers[0].image}'],
-  ]);
-  if (status !== 0 || !stdout.endsWith(`:${ENVOY_GATEWAY}`)) {
-    kubectl([
-      ...['apply', '--server-side', '--force-conflicts', '--filename'],
-      `https://github.com/envoyproxy/gateway/releases/download/${ENVOY_GATEWAY}/install.yaml`,
-    ]);
-  }
-  kubectl(['rollout', 'status', ...deployment, '--timeout=300s']);
-}
+/** Its manifest brings the CRDs of the Gateway API. */
+export const installGateway = () =>
+  installRelease({
+    manifest: `https://github.com/envoyproxy/gateway/releases/download/${ENVOY_GATEWAY}/install.yaml`,
+    namespace: ENVOY_GATEWAY_NAMESPACE,
+    deployments: ['envoy-gateway'],
+    version: ENVOY_GATEWAY,
+  });
 
 /**
  * The cloud of the local cluster: it runs a container for every Service of type LoadBalancer

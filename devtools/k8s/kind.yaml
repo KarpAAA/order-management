@@ -1,6 +1,7 @@
 # The local cluster (docs/adr/0029): kind runs every node as a Docker container.
 # Nodes cannot be added to a running cluster: a change here is `pnpm k8s:down && pnpm k8s:up`.
-# Nothing is lost by that: what runs in it is the manifests of k8s/.
+# What runs in it is the manifests of k8s/, and comes back. The data of its stores does not:
+# it is on the disks of the nodes (docs/adr/0034).
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: oms
