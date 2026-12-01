@@ -3,4 +3,5 @@ kind: Kustomization
 resources:
   - deployment-api.yaml
   - deployment-worker.yaml
+  - route.yaml
   - service.yaml

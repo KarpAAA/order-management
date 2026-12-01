@@ -3,9 +3,11 @@
 //   pnpm k8s:images    build the images and push them to the registry
 //   pnpm k8s:deploy    the same, then: namespace → migrations → the processes
 //   pnpm k8s:diff      what the last release would change in the cluster now
+//   pnpm k8s:url       where the API is reached from this machine
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { addressOf } from './addons.mjs';
 import { DEPLOYMENTS, ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
 import {
   attemptKubectl,
@@ -20,6 +22,8 @@ import {
 
 const MIGRATIONS = ['--selector', 'app.kubernetes.io/component=migration'];
 const MIGRATIONS_DEADLINE_MS = 300_000;
+const GATEWAY = 'public';
+const GATEWAY_DEADLINE_MS = 60_000;
 
 /**
  * A tag is never given to another content: the name of the image in the manifest is what
@@ -85,7 +89,7 @@ function tellAndExit(jobs) {
 async function deploy() {
   ensureSecrets();
   const release = writeRelease(buildAndPush());
-  console.log('\n== namespace and names');
+  console.log('\n== namespace, names and the way in');
   kubectl(['apply', '--kustomize', PLATFORM]);
   console.log('\n== migrations');
   await migrate(release.migrations);
@@ -95,6 +99,27 @@ async function deploy() {
     kubectl(inNamespace('rollout', 'status', `deployment/${name}`));
   }
   kubectl(inNamespace('get', 'pods', '-o', 'wide'));
+  console.log('\n== the API');
+  await url();
+}
+
+/** The address of the API. The port is published a moment after the Gateway is ready. */
+async function url() {
+  kubectl(
+    inNamespace('wait', '--for=condition=Programmed', `gateway/${GATEWAY}`, '--timeout=180s'),
+    // what this command prints is the address alone
+    { stdio: ['ignore', 'ignore', 'inherit'] },
+  );
+  const deadline = Date.now() + GATEWAY_DEADLINE_MS;
+  for (;;) {
+    const address = addressOf(GATEWAY, NAMESPACE);
+    if (address) return console.log(address);
+    if (Date.now() > deadline) {
+      console.error('the Gateway has no port on this machine: docker logs oms-cloud-provider');
+      process.exit(1);
+    }
+    await sleep(1000);
+  }
 }
 
 /** kubectl answers 1 when there is a difference, which is no failure here. */
@@ -104,9 +129,9 @@ function diff() {
   if (status > 1) process.exit(status);
 }
 
-const command = { images: buildAndPush, deploy, diff }[process.argv[2]];
+const command = { images: buildAndPush, deploy, diff, url }[process.argv[2]];
 if (!command) {
-  console.error('usage: deploy.mjs images | deploy | diff');
+  console.error('usage: deploy.mjs images | deploy | diff | url');
   process.exit(1);
 }
 await command();

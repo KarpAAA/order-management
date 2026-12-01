@@ -10,6 +10,11 @@ import { ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
 import { attempt, KUBECTL, read, ROOT } from './shell.mjs';
 
 const KUBECONFORM = 'ghcr.io/yannh/kubeconform:v0.7.0';
+// the schemas of the Gateway API and of Envoy Gateway, which Kubernetes itself does not have
+const CRD_SCHEMAS =
+  'https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json';
+/** The paths the outside may ask for. */
+const PUBLIC_PATHS = ['/v1'];
 const VERSION = readFileSync(join(ROOT, 'devtools', 'k8s', 'kind.yaml'), 'utf8').match(
   /kindest\/node:v([\d.]+)/,
 )[1];
@@ -31,6 +36,7 @@ const { status } = attempt(
     '--interactive',
     KUBECONFORM,
     '-strict',
+    ...['-schema-location', 'default', '-schema-location', CRD_SCHEMAS],
     '-summary',
     '-kubernetes-version',
     VERSION,
@@ -112,6 +118,35 @@ for (const { kind, metadata, spec } of objects) {
       ),
   );
   expect(found, `Service ${metadata.name}: its selector finds no pod`);
+}
+
+for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'HTTPRoute') continue;
+  const at = `HTTPRoute ${metadata.name}`;
+  for (const { name, sectionName } of spec.parentRefs) {
+    const listeners = byName('Gateway', name)?.spec.listeners ?? [];
+    expect(
+      listeners.some((listener) => listener.name === sectionName),
+      `${at}: there is no listener ${sectionName} of a Gateway ${name}`,
+    );
+  }
+  for (const { matches = [], filters = [], backendRefs = [], retry } of spec.rules) {
+    // a rule with no match takes every path
+    const paths = matches.length === 0 ? ['/'] : matches.map(({ path }) => path?.value ?? '/');
+    for (const path of paths) {
+      expect(PUBLIC_PATHS.includes(path), `${at}: ${path} is open to the outside`);
+    }
+    // sent again, a POST with no Idempotency-Key is done twice
+    expect(retry === undefined, `${at}: sends requests again`);
+    for (const { name, port } of backendRefs) {
+      const ports = byName('Service', name)?.spec.ports ?? [];
+      expect(
+        ports.some((p) => p.port === port),
+        `${at}: there is no port ${port} of a Service ${name}`,
+      );
+    }
+    expect(filters.length > 0 || backendRefs.length > 0, `${at}: a rule leads nowhere`);
+  }
 }
 
 if (problems.length > 0) {
