@@ -433,20 +433,45 @@ kubectl --context kind-oms get nodes
 k9s --context kind-oms
 ```
 
-**Memory.** The cluster with the compose infrastructure needs more than the 6 GB WSL may be
-limited to. `.wslconfig` is one file for the whole machine, so a switch sets it while you work
+**Deploy.** The stores, the broker and the stand-ins stay in compose; the processes run in the
+cluster (ADR 0030). Stop `pnpm dev` and the `app` profile first: they read the same queues.
+
+```cmd
+pnpm infra:up
+pnpm k8s:up
+pnpm k8s:deploy    & rem build and push the images, migrate, apply, wait for the rollout
+kubectl --context kind-oms -n oms get pods -o wide
+kubectl --context kind-oms -n oms port-forward svc/api 3000:80
+pnpm demo:orders -- --count 20
+```
+
+| Command           | What                                                                        |
+| ----------------- | --------------------------------------------------------------------------- |
+| `pnpm k8s:images` | build and push only                                                         |
+| `pnpm k8s:diff`   | what the manifests would change in the cluster, with the tags last deployed |
+| `pnpm k8s:check`  | the manifests build, are valid and keep our rules; needs no cluster         |
+
+The manifests are in `k8s/`: `base` (the same everywhere), `components/pod-defaults` (what
+every pod has), `migrations` (the Jobs), `overlays/local` (this cluster). A setting is a line
+of `overlays/local/services/<service>.config.env`. The secrets are `*.secrets.env` beside
+them, outside git, copied from their `.example` when missing. A pod that does not work:
+`kubectl describe pod` when its container has not started, `kubectl logs --previous` when it
+has and died.
+
+**Memory.** The cluster, its seven pods and the compose infrastructure take about 3.3 GB, and
+building the images more for a while. When WSL has too little: `.wslconfig` is one file for the whole machine, so a switch sets it while you work
 here and puts it back:
 
 ```cmd
-pnpm k8s:memory on     & rem 12 GB, 6 processors; the file as it was: .wslconfig.before-oms
+pnpm k8s:memory on     & rem 8 GB, 6 processors; the file as it was: .wslconfig.before-oms
 pnpm k8s:memory off    & rem the file as it was, byte for byte
 pnpm k8s:memory        & rem what is set now
 ```
 
 Each takes effect when WSL starts again, which stops **every** container of the machine: quit
 Docker Desktop, `wsl --shutdown`, start Docker Desktop. By hand it is the same: in
-`%USERPROFILE%\.wslconfig` set `memory=12GB` and `processors=6` under `[wsl2]`, and to go back
-copy `.wslconfig.before-oms` over it. 12 GB is a ceiling, not a reservation.
+`%USERPROFILE%\.wslconfig` set `memory=8GB` and `processors=6` under `[wsl2]`, and to go back
+copy `.wslconfig.before-oms` over it. 8 GB is a ceiling, not a reservation.
 
 ## Mutation testing (Stryker)
 
@@ -531,7 +556,8 @@ services/notifications/ NestJS service: src/entrypoints/main.worker.ts, its own 
 packages/contracts/  message contracts between services: versioned zod schemas, exchange
                      names (ADR 0011, ADR 0012); released/ and the map of parties (ADR 0021)
 devtools/fake-psp/   external PSP simulator (not part of the system)
-devtools/k8s/        the local cluster: its nodes, its registry, the memory of WSL (ADR 0029)
+devtools/k8s/        the local cluster, its registry, the memory of WSL (ADR 0029); deploy and check (ADR 0030)
 devtools/system/     system tests: the stack of docker-compose.system.yml through its HTTP API (ADR 0022)
+k8s/                 the manifests of the services: base, migrations, overlays/local (ADR 0030)
 docs/                architecture, requirements, ADRs, conventions backlog, requests.http
 ```

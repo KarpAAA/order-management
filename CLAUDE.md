@@ -1,7 +1,7 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 5: Kubernetes**, 5.1 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+Current step: **Step 5: Kubernetes**, 5.2 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
@@ -51,10 +51,11 @@ async-push: poll
 logs: stdout                    # JSON lines, pino behind LOGGER, correlationId from CLS (ADR 0023), traceId + spanId of the active span; to Loki by the agent `alloy` in a container, by OTLP under `pnpm dev` (OTEL_LOGS_EXPORTER, ADR 0026); LOG_LEVEL, LOG_PRETTY
 traces: otlp                    # the SDK is a preload (`node --require ./dist/instrumentation.js`); OTEL_EXPORTER_OTLP_ENDPOINT unset = off (ADR 0025)
 metrics-endpoint: port          # GET /metrics on METRICS_PORT of every process (9464 api, 9465 worker; 0 = off), pulled by Prometheus (ADR 0027)
+deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in compose
 tracker: none
 merge: merge-commit
 testing: vitest                 # projects unit + e2e; test levels per requirement in docs/requirements.md
-ci: github-actions              # PR + main: static (+ promtool on the SLO rules), unit, e2e, migrations, contracts, audit; PR: commits; main + nightly: mutation, contract, system
+ci: github-actions              # PR + main: static (+ promtool on the SLO rules, k8s:check on the manifests), unit, e2e, migrations, contracts, audit; PR: commits; main + nightly: mutation, contract, system
 hooks: husky                    # pre-commit: lint-staged; commit-msg: commitlint + no AI trailers; pre-push: typecheck + unit
 ```
 
@@ -97,7 +98,9 @@ pnpm test:migrations   # guard + fresh + drift (migrate diff) + upgrade on base 
 pnpm test:rules        # promtool on the SLO recording rules (devtools/observability/rules; Docker)
 pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50)
 pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, created or started; k8s:stop keeps it, k8s:down deletes it (devtools/k8s)
-pnpm k8s:memory on     # 12 GB for WSL while working here, `off` puts .wslconfig back; takes effect after `wsl --shutdown`, which the person does
+pnpm k8s:deploy        # images → registry, migration Jobs, then the five Deployments from k8s/ (namespace oms); k8s:images, k8s:diff; needs infra:up + k8s:up
+pnpm k8s:check         # k8s/ builds, is valid (kubeconform) and keeps our rules; Docker, no cluster
+pnpm k8s:memory on     # 8 GB for WSL while working here, `off` puts .wslconfig back; takes effect after `wsl --shutdown`, which the person does
 pnpm test:mutation     # Stryker on orders domain/ + application/ + money.ts; report only (reports/mutation)
 docker compose --profile app up --build   # migrate + api + worker from one image; payments, inventory and notifications each from its own, with its migrate step; alloy (the agent that takes their log lines to Loki)
 ```
@@ -540,6 +543,26 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     only, as `localhost:5001/<name>`;
   - never run `wsl --shutdown` or `k8s:memory` without a clear yes: both reach every project
     of the machine.
+- **The processes run in the cluster from `k8s/`, the stores stay in compose** (ADR 0030;
+  Kustomize: `base`, `components/pod-defaults`, `migrations`, `overlays/local`).
+  Consequences:
+  - a setting of the cluster is a line in `overlays/local/services/*.config.env`, and only when
+    it differs from the default of `env.schema.ts`; a key that schema does not have fails
+    `k8s:check`. A secret is a line in the `*.secrets.env` and in its `.example`; the first is
+    never in git;
+  - `DATABASE_ADMIN_URL` is read by the migration Jobs and by nothing else (`k8s:check`);
+  - `enableServiceLinks: false` in every pod: without it a Service `<x>` puts `<X>_PORT` into
+    the environment, and `API_PORT` is a setting of ours;
+  - a new process is a Deployment in `base` whose container is called `app` (the patches of
+    `pod-defaults` go by that name), its settings in the overlay, its name in `DEPLOYMENTS`
+    and its image in `SERVICES` of `devtools/k8s/release.mjs`; a Service only if somebody
+    calls it;
+  - a container has requests and a memory limit, and no CPU limit;
+  - never `kubectl apply -k` an overlay: it has no tags. `pnpm k8s:deploy`, or
+    `k8s/.release/services`, which it wrote;
+  - no `latest` and no tag pushed twice with another content;
+  - the root of a container is read-only: a process that writes a file writes to `/tmp`;
+  - the cluster, `pnpm dev` and the `app` profile read the same queues: one at a time.
 - **The system as a whole is tested by four scenarios, not by a fifth suite of rules**
   (ADR 0022; `devtools/system`, `docker-compose.system.yml`, `pnpm test:system`). All four
   services from their images, and a test that knows what a client and an operator know: the

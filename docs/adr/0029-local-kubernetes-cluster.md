@@ -28,7 +28,7 @@ The machine is Windows with Docker Desktop on WSL 2. It has 31 GB, of which WSL 
   cluster.
 - **The scripts take the newest kubectl of the PATH.** Docker Desktop brings 1.32 and stands
   first in the PATH of the machine; a client may be one minor version away from its server.
-- **More memory only while somebody works here**: `pnpm k8s:memory on` sets 12 GB and six
+- **More memory only while somebody works here**: `pnpm k8s:memory on` sets 8 GB and six
   processors in `.wslconfig` and keeps the file as it was beside it, `off` puts it back byte
   for byte. The script does not stop WSL: that stops every container of the machine, and is
   for the person to do.
@@ -53,6 +53,8 @@ The machine is Windows with Docker Desktop on WSL 2. It has 31 GB, of which WSL 
 - `k8s:up` takes 3 min 24 s the first time (the node image is downloaded) and about a minute
   and a half from stopped.
 - The empty cluster takes 1.15 GB: the control plane 690 MB, a worker 140–170 MB.
+- With the seven pods of 5.2 and the infrastructure of compose it is about 3.3 GB: block A runs
+  within 6 GB, and 8 is the estimate for the replicas and the operators of the next blocks.
 - An image of the registry was started on each of the three workers.
 - `host.docker.internal` resolves in a pod to an IPv6 and an IPv4 address, and 5672, 6379 and
   6432 are open from every worker.

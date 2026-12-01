@@ -1360,3 +1360,40 @@ fact of a store is collected at the scrape, by one process, and shows no value w
 fails. §2: for work that ends asynchronously the first alert is on the outcome counters
 (`good / (good + bad)`), as a recording rule with a rule test; the list of six is for what
 is answered in the request.
+
+## 29. The manifests of a cluster
+
+Step 5.2 · 2026-12-01 · Status: open
+
+**Conventions say:** `ops/process-model.md` ends at the image and the entrypoint; a migration is
+a separate step (`data/migrations.md` §2). Nothing about how a process is described for an
+orchestrator, where its settings and secrets come from, or what checks that.
+
+**What we did:** Kustomize (`k8s/`): a base with a Deployment per process, a component with
+what every pod has, migrations as Jobs apart from it, one overlay per environment that is
+really applied. Settings as generated ConfigMaps (the hash in the name), secrets from files
+outside git with their examples in git. A script without a cluster (`pnpm k8s:check`) holds
+the manifests to rules: the owner of the tables only in a Job, requests and a memory limit
+and no CPU limit, `enableServiceLinks: false`, every key known to `env.schema.ts`.
+
+**Why:** the rules the conventions have (the image is non-root, the service never gets the
+owner, a setting is validated at boot) are easy to break one file further, in a manifest, and
+nothing looks there. Two of them broke silently by default: a Service called like a setting's
+prefix overwrites the setting (`API_PORT`), and a misspelt key of a ConfigMap is ignored.
+
+**Assessment:** good, and general for a Nest service on Kubernetes. The check is a hundred
+lines and found by mutation every rule it holds. The cost: a script that knows the layout of
+`env.schema.ts`.
+
+**Example:**
+
+```js
+// devtools/k8s/check.mjs
+const known = settingsOf(service); // the keys of env.schema.ts
+for (const key of keys) expect(known.has(key), `${at}: ${key} is not in env.schema.ts`);
+```
+
+**Proposed change:** a file `ops/kubernetes.md` (decision `deploy: kubernetes`): a Deployment
+per entrypoint, a Service only for a process that is called, migrations as Jobs with a Secret
+of their own, generated ConfigMaps, no CPU limit, `enableServiceLinks: false`, a tag is never
+reused, and a check of the rendered manifests in CI.
