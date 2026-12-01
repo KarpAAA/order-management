@@ -1,7 +1,7 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 4: observability**, 4.6 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+Current step: **Step 5: Kubernetes**, 5.1 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
@@ -96,6 +96,8 @@ pnpm test:system       # the four services from their images in compose project 
 pnpm test:migrations   # guard + fresh + drift (migrate diff) + upgrade on base seed (Testcontainers)
 pnpm test:rules        # promtool on the SLO recording rules (devtools/observability/rules; Docker)
 pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50)
+pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, created or started; k8s:stop keeps it, k8s:down deletes it (devtools/k8s)
+pnpm k8s:memory on     # 12 GB for WSL while working here, `off` puts .wslconfig back; takes effect after `wsl --shutdown`, which the person does
 pnpm test:mutation     # Stryker on orders domain/ + application/ + money.ts; report only (reports/mutation)
 docker compose --profile app up --build   # migrate + api + worker from one image; payments, inventory and notifications each from its own, with its migrate step; alloy (the agent that takes their log lines to Loki)
 ```
@@ -528,6 +530,16 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     (`common/tracing/__test__/recording-tracer.ts`): the provider is global to the file;
   - the carrier and the preload are copied in the three other services, without the link:
     a fix in one is made in the others.
+- **The cluster is kind, four nodes, and a script names its context** (ADR 0029;
+  `devtools/k8s`). Consequences:
+  - a kubectl call of a script goes through `devtools/k8s/shell.mjs`: the context `kind-oms`,
+    and the newest kubectl of the PATH (the one of Docker Desktop is too old and comes first);
+  - a change of `kind.yaml` is a new cluster (`k8s:down`, `k8s:up`); the node image belongs
+    to a release of kind and is pinned by its digest;
+  - a node does not share the Docker of the host: an image reaches it through the registry
+    only, as `localhost:5001/<name>`;
+  - never run `wsl --shutdown` or `k8s:memory` without a clear yes: both reach every project
+    of the machine.
 - **The system as a whole is tested by four scenarios, not by a fifth suite of rules**
   (ADR 0022; `devtools/system`, `docker-compose.system.yml`, `pnpm test:system`). All four
   services from their images, and a test that knows what a client and an operator know: the

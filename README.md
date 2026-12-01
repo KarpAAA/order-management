@@ -419,6 +419,35 @@ are the scenarios (`docs/perf/3.13-system-tests.md`). The logs of every containe
 to look at; the next run starts from nothing all the same, the scenarios spend the seeded
 stock. Why four scenarios and not the suite of every service again: ADR 0022.
 
+## Kubernetes (Step 5)
+
+A local cluster of four nodes, each a Docker container (kind), with a registry beside it
+(ADR 0029). Prerequisites: `winget install Kubernetes.kind Kubernetes.kubectl Derailed.k9s`
+(k9s is a terminal UI for the cluster).
+
+```cmd
+pnpm k8s:up        & rem create the cluster and the registry, or start what was stopped
+pnpm k8s:stop      & rem stop them: the memory is free, the cluster is kept
+pnpm k8s:down      & rem delete the cluster (the registry keeps its images)
+kubectl --context kind-oms get nodes
+k9s --context kind-oms
+```
+
+**Memory.** The cluster with the compose infrastructure needs more than the 6 GB WSL may be
+limited to. `.wslconfig` is one file for the whole machine, so a switch sets it while you work
+here and puts it back:
+
+```cmd
+pnpm k8s:memory on     & rem 12 GB, 6 processors; the file as it was: .wslconfig.before-oms
+pnpm k8s:memory off    & rem the file as it was, byte for byte
+pnpm k8s:memory        & rem what is set now
+```
+
+Each takes effect when WSL starts again, which stops **every** container of the machine: quit
+Docker Desktop, `wsl --shutdown`, start Docker Desktop. By hand it is the same: in
+`%USERPROFILE%\.wslconfig` set `memory=12GB` and `processors=6` under `[wsl2]`, and to go back
+copy `.wslconfig.before-oms` over it. 12 GB is a ceiling, not a reservation.
+
 ## Mutation testing (Stryker)
 
 ```cmd
@@ -502,6 +531,7 @@ services/notifications/ NestJS service: src/entrypoints/main.worker.ts, its own 
 packages/contracts/  message contracts between services: versioned zod schemas, exchange
                      names (ADR 0011, ADR 0012); released/ and the map of parties (ADR 0021)
 devtools/fake-psp/   external PSP simulator (not part of the system)
+devtools/k8s/        the local cluster: its nodes, its registry, the memory of WSL (ADR 0029)
 devtools/system/     system tests: the stack of docker-compose.system.yml through its HTTP API (ADR 0022)
 docs/                architecture, requirements, ADRs, conventions backlog, requests.http
 ```
