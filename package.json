@@ -32,6 +32,8 @@
     "k8s:images": "node devtools/k8s/deploy.mjs images",
     "k8s:deploy": "node devtools/k8s/deploy.mjs deploy",
     "k8s:diff": "node devtools/k8s/deploy.mjs diff",
+    "k8s:url": "node devtools/k8s/deploy.mjs url",
+    "k8s:load": "node devtools/k8s/load.mjs",
     "k8s:check": "node devtools/k8s/check.mjs",
     "demo:orders": "node devtools/demo/place-orders.mjs",
     "system:down": "docker compose -p oms-system -f docker-compose.yml -f docker-compose.system.yml --profile app down -v",
