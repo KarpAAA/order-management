@@ -14,6 +14,9 @@ spec:
       # owns the database and the tables, and is no superuser
       owner: oms
       secret: { name: postgres-owner }
+  # a pooler never closes its connections: waiting for that, 180 s by default, only puts off the
+  # failover, and a new connection is refused meanwhile
+  smartShutdownTimeout: 0
   storage: { storageClass: standard, size: 2Gi }
   postgresql:
     synchronous:
@@ -30,6 +33,9 @@ spec:
       hot_standby_feedback: 'on'
       # a replica that is away for long is rebuilt; it does not fill the disk of the primary
       max_slot_wal_keep_size: 512MB
+      # 5 s by default: after a failover no commit is acknowledged before a replica has found the
+      # new primary
+      wal_retrieve_retry_interval: 500ms
   affinity:
     # two copies on one node would be lost together
     podAntiAffinityType: required
@@ -63,7 +69,12 @@ spec:
   pgbouncer:
     poolMode: transaction
     # of each of the two
-    parameters: { max_client_conn: '250', default_pool_size: '10' }
+    parameters:
+      max_client_conn: '250'
+      default_pool_size: '10'
+      # 15 s by default: that long after a failure every client is refused, also when a new
+      # primary is there (docs/adr/0034)
+      server_login_retry: '1'
   template:
     metadata: {}
     spec:
@@ -84,7 +95,7 @@ spec:
   instances: 1
   pgbouncer:
     poolMode: transaction
-    parameters: { max_client_conn: '500', default_pool_size: '20' }
+    parameters: { max_client_conn: '500', default_pool_size: '20', server_login_retry: '1' }
   template:
     metadata: {}
     spec:
