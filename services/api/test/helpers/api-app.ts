@@ -47,10 +47,13 @@ export interface ApiAppOptions {
   trustProxyHops?: number;
   /** Another replica than the one of the environment, which is read once per file. */
   replicaUrl?: string;
+  /** Another way to the database of this file. */
+  databaseUrl?: string;
 }
 
 export async function createApiApp({
   replicaUrl,
+  databaseUrl,
   ...options
 }: ApiAppOptions = {}): Promise<ApiApp> {
   const logs = captureLogs();
@@ -58,7 +61,11 @@ export async function createApiApp({
     .overrideProvider(appConfig.KEY)
     .useValue({ ...appConfig(), ...options })
     .overrideProvider(databaseConfig.KEY)
-    .useValue({ ...databaseConfig(), ...(replicaUrl && { replicaUrl }) })
+    .useValue({
+      ...databaseConfig(),
+      ...(replicaUrl && { replicaUrl }),
+      ...(databaseUrl && { url: databaseUrl }),
+    })
     // the log of the app goes to memory: every 4xx is a warn by design, and the suite
     // provokes hundreds of them
     .overrideProvider(LOG_DESTINATION)

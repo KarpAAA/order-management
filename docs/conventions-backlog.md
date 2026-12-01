@@ -1463,3 +1463,29 @@ export function start(module: Type, { port, setup }: ProcessOptions): void {
 in `start()`; `tracing.md`: the preload handles no signal; `broker.md` §5: cancel by tag, then wait;
 `queues.md`: workers close in `onModuleDestroy`. A test of the order counts the connections left in
 the database: nothing else shows it.
+
+## 32. A database that is away is a 503
+
+Step 5.5 · 2026-12-01 · Status: open
+
+**Conventions say:** `http/error-handling.md` §1: an adapter throws `InfrastructureError` with
+`retryable` from the signal of the vendor; anything else is a 500. The ORM has no adapter, so a
+lost connection is a 500.
+
+**What we did:** a port `ERROR_TRANSLATOR` in `shared/errors/`, which the global filter asks before
+it maps. Its implementation in `infrastructure/database/` turns the errors of a lost connection
+into `DatabaseUnavailableError` (503, `Retry-After`).
+
+**Why:** a failover is seconds in which every request fails, and 500 tells a client not to come
+back. Not an interceptor: guards read the database before any interceptor runs. Not in the
+filter: `common/` imports no ORM. No retry in the process: the commit may have gone through, and
+only the client has the `Idempotency-Key`.
+
+**Assessment:** good and general. The list of shapes has to be measured, not guessed: an error
+under load arrives as a code of Prisma, as a code of Postgres inside it, as a code of PgBouncer
+(`08P01`) or as a plain `Error` of `pg` with a message only.
+
+**Example:** `isDatabaseUnavailable()` in `database-unavailable.ts` and its spec.
+
+**Proposed change:** §1 one more row (the database: 503), §2 the port in the filter, and the list
+of shapes in `data/orm/prisma.md`.

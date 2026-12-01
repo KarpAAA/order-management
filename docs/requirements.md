@@ -300,6 +300,16 @@ What stands in front of the api writes `X-Forwarded-For` (`docs/adr/0031-inbound
 | VAL-004 | Responses match their documented schema: all declared fields present, `null` where absent; dates ISO-8601 UTC.                                                           | `api` |
 | VAL-005 | `Location` header on every 201 (new resource) and 202 (the order).                                                                                                       | `api` |
 
+## ERR: the database is away (Step 5.5)
+
+A failover takes seconds (ADR 0034). A client that is told so comes back, with the same
+`Idempotency-Key`: a commit that was under way may have gone through.
+
+| Id      | Requirement                                                                                                                                                                                              | Level        |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| ERR-001 | A request that meets a database that is away, or a server that stopped being the primary, is a 503 `DATABASE_UNAVAILABLE` with `Retry-After`, wherever in the request it happened, and one `error` line. | `unit + api` |
+| ERR-002 | An error that asking again does not repair stays what it was.                                                                                                                                            | `unit`       |
+
 ## OPS: order history partitions (Step 2.3)
 
 `order_events` is partitioned by month on `created_at` (UTC). The worker job

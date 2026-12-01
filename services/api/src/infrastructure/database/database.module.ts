@@ -1,7 +1,9 @@
 import { Global, Module } from '@nestjs/common';
 
 import { TenantContext } from '@common/tenancy/tenant-context';
+import { ERROR_TRANSLATOR } from '@shared/errors/error-translator';
 
+import { DatabaseErrorTranslator } from './database-unavailable';
 import { READ_DB, SCOPED_PRISMA, type ScopedPrismaClient } from './database.tokens';
 import { PrismaService } from './prisma.service';
 import { createReadDb, ReadSource } from './read-source';
@@ -15,6 +17,7 @@ import { createScopedClient } from './tenant-scope.extension';
     ReplicaPrismaService,
     TenantContext,
     ReadSource,
+    { provide: ERROR_TRANSLATOR, useClass: DatabaseErrorTranslator },
     {
       provide: SCOPED_PRISMA,
       useFactory: (prisma: PrismaService, tenant: TenantContext) =>
@@ -43,6 +46,14 @@ import { createScopedClient } from './tenant-scope.extension';
       inject: [SCOPED_PRISMA, ReplicaPrismaService, TenantContext, ReadSource],
     },
   ],
-  exports: [PrismaService, ReplicaPrismaService, TenantContext, ReadSource, SCOPED_PRISMA, READ_DB],
+  exports: [
+    PrismaService,
+    ReplicaPrismaService,
+    TenantContext,
+    ReadSource,
+    SCOPED_PRISMA,
+    READ_DB,
+    ERROR_TRANSLATOR,
+  ],
 })
 export class DatabaseModule {}
