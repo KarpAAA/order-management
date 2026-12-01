@@ -10,6 +10,7 @@ const env = () => (cached ??= validateEnv(process.env));
 
 export const appConfig = registerAs('app', () => ({
   port: env().API_PORT,
+  trustProxyHops: env().TRUST_PROXY_HOPS,
   corsOrigins: env().CORS_ORIGINS,
   swaggerEnabled: env().SWAGGER_ENABLED,
   bullBoardEnabled: env().BULL_BOARD_ENABLED,

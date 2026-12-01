@@ -21,6 +21,8 @@ import type { NextFunction, Request, Response } from 'express';
 export function configureApi(app: NestExpressApplication): void {
   const config = app.get<AppConfig>(appConfig.KEY);
 
+  // `req.ip` is the caller, as the last trusted proxy has seen it (ops/security.md §1)
+  app.set('trust proxy', config.trustProxyHops);
   app.use(helmet({ contentSecurityPolicy: false })); // JSON API; CSP would only break Swagger UI
   // a browser client may read the id its request was given (docs/adr/0023)
   app.enableCors({ origin: config.corsOrigins, exposedHeaders: [CORRELATION_HEADER] });

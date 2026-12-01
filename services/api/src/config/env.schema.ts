@@ -6,6 +6,12 @@ export const envSchema = z.object({
   // no default: a deploy that forgets it must not boot as development (ops/config-env.md §1)
   NODE_ENV: z.enum(['development', 'test', 'production']),
   API_PORT: z.coerce.number().int().positive().default(3000),
+  /**
+   * Proxies in front of the api that add to `X-Forwarded-For`: the address of a caller is the
+   * one that many from the end of the header (docs/adr/0031). One too many and a caller writes
+   * its own address; 0 does not read the header.
+   */
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   CORS_ORIGINS: z
     .string()
     .default('http://localhost:3000')
