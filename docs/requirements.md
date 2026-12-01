@@ -586,6 +586,41 @@ with the provider stopped (ADR 0028).
 | SLO-005 | One attempt in a hundred fails on a timeout: the ratio is the objective, and the budget is spent to the end exactly. | `rules` |
 | SLO-006 | The latency is the 95th percentile of `POST …/place` alone.                                                          | `rules` |
 
+## HLT: probes and the end of a process (Step 5.3)
+
+Every process says when it can work, and ends what it has begun when it is told to stop
+(`docs/adr/0032-probes-and-graceful-shutdown.md`). The rolling update itself was measured by hand
+(ADR 0032). The lifecycle and the readiness are copies in the four services: HLT-001…005 and
+HLT-020…026 run in each of them.
+
+| ID      | Requirement                                                                                                                | Level                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| HLT-001 | A process is ready when everything it needs answers.                                                                       | `unit`                                                      |
+| HLT-002 | It is not when one does not: the answer names which, and not why.                                                          | `unit`                                                      |
+| HLT-003 | A check that does not answer in 2 s has failed.                                                                            | `unit`                                                      |
+| HLT-004 | A process that was told to stop is not ready, whatever answers.                                                            | `unit`                                                      |
+| HLT-005 | A change of readiness is one line in the log, not one per probe.                                                           | `unit`                                                      |
+| HLT-010 | The api process has no connection to the broker; the worker has.                                                           | `unit`                                                      |
+| HLT-011 | The probes answer with no token and no version; the api checks its database only.                                          | `api`, `payments api`, `inventory api`, `notifications api` |
+| HLT-012 | A probe leaves no line in the log and no observation.                                                                      | `api`                                                       |
+| HLT-013 | With its database away a process is alive and not ready, and no error is logged for it.                                    | `api`, `payments api`, `inventory api`, `notifications api` |
+| HLT-014 | Told to stop, a process is alive and not ready.                                                                            | `api`, `payments api`, `inventory api`, `notifications api` |
+| HLT-015 | The worker checks its database, Redis and its consumers, and serves its probes only.                                       | `api`                                                       |
+| HLT-016 | The other services serve their probes and nothing else.                                                                    | `payments api`, `inventory api`, `notifications api`        |
+| HLT-020 | On SIGTERM and SIGINT: not ready, the application closes, the telemetry is sent, exit 0.                                   | `unit`                                                      |
+| HLT-021 | The application is waited for as long as the drain may take.                                                               | `unit`                                                      |
+| HLT-022 | After that the process says so and exits 1, its telemetry sent.                                                            | `unit`                                                      |
+| HLT-023 | An application that fails to close is an error in the log and exit 1.                                                      | `unit`                                                      |
+| HLT-024 | A Collector that is away does not hold the exit.                                                                           | `unit`                                                      |
+| HLT-025 | Told to stop while it boots, the process exits at once.                                                                    | `unit`                                                      |
+| HLT-026 | Told more than once, it closes once.                                                                                       | `unit`                                                      |
+| HLT-030 | While the process stops every answer closes its connection, the ones it had begun too.                                     | `unit`                                                      |
+| HLT-031 | The HTTP server closes under a client that never stops asking.                                                             | `unit`                                                      |
+| HLT-040 | A charge under way at the stop ends, with its rows; its command is acknowledged and no connection to the database is left. | `payments api`                                              |
+| HLT-041 | A command that comes after the stop is not taken.                                                                          | `payments api`                                              |
+| HLT-042 | The service does not close before its work has ended.                                                                      | `payments api`                                              |
+| HLT-044 | Every BullMQ worker is closed and its job waited for; one that cannot be closed does not keep the others.                  | `unit`                                                      |
+
 ## SYS: the system as a whole (Step 3.13)
 
 The four services from their images, in the compose project `oms-system`, with their

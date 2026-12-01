@@ -368,7 +368,7 @@
   - Закласти: Gateway API через Envoy Gateway або Traefik (ingress-nginx уже знятий з підтримки). Service типу LoadBalancer — через cloud-provider-kind або MetalLB.
   - Подивитись: шлях запиту ззовні: Gateway → Service → pod, і як він розподіляється між репліками.
 
-- [ ] **5.3 Probes і graceful shutdown**
+- [x] **5.3 Probes і graceful shutdown**
   - Закласти:
     - liveness і readiness (terminus: перевіряє БД, Redis, брокери)
     - `enableShutdownHooks`: дочекатися поточних HTTP-запитів, job-ів і повідомлень

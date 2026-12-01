@@ -1,7 +1,7 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 5: Kubernetes**, 5.2 and 5.4 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+Current step: **Step 5: Kubernetes**, 5.4 and 5.3 done (block B) (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
@@ -51,6 +51,7 @@ async-push: poll
 logs: stdout                    # JSON lines, pino behind LOGGER, correlationId from CLS (ADR 0023), traceId + spanId of the active span; to Loki by the agent `alloy` in a container, by OTLP under `pnpm dev` (OTEL_LOGS_EXPORTER, ADR 0026); LOG_LEVEL, LOG_PRETTY
 traces: otlp                    # the SDK is a preload (`node --require ./dist/instrumentation.js`); OTEL_EXPORTER_OTLP_ENDPOINT unset = off (ADR 0025)
 metrics-endpoint: port          # GET /metrics on METRICS_PORT of every process (9464 api, 9465 worker; 0 = off), pulled by Prometheus (ADR 0027)
+health: terminus                # /health/live, /health/ready: the api on API_PORT, the worker on HEALTH_PORT, which serves nothing else (ADR 0032)
 deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in compose
 tracker: none
 merge: merge-commit
@@ -571,12 +572,38 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   - only `/v1` is open. A new public path is a rule of an HTTPRoute and a line in `PUBLIC_PATHS`
     of `devtools/k8s/check.mjs`; what else a process serves gets no route;
   - Envoy sends to the addresses of the pods, read from the EndpointSlice, and chooses for every
-    request. A pod that is not ready gets nothing: there is no other switch;
+    request. A pod that is not ready gets nothing while at least half are; with fewer Envoy asks
+    them all (panic mode, ADR 0032);
   - no retries in a route: a `POST` with no `Idempotency-Key` would be done twice;
   - `TRUST_PROXY_HOPS` is the exact number of proxies that write `X-Forwarded-For` (1 in the
     cluster, 0 elsewhere): one too many, and a caller writes its own address;
   - the address is `pnpm k8s:url`; never write a port of it into a file;
   - stop a `kubectl` you have started by its own PID, never by its image name.
+- **A process says when it can work, and leaves in one order** (ADR 0032;
+  `infrastructure/health/`, `infrastructure/lifecycle/`, `entrypoints/bootstrap.ts`).
+  Consequences:
+  - `live` asks nobody, ever. `ready` asks for what the process cannot work without, and its
+    entrypoint module lists it (`HealthModule.requiring(…)`): the api Postgres only, because
+    the cache and the broker have a substitute and are shared by all its replicas;
+  - the api has no connection to the broker: `MessagingModule` is imported by `WorkerModule`
+    (`process-graph.spec.ts`). Do not inject `AmqpConnection` into anything the api uses;
+  - what takes work (a consumer, a runner, a timer) stops **and is waited for** in
+    `onModuleDestroy`; what work is done with (a database client, Redis, a channel, SMTP) closes
+    in `onApplicationShutdown`. Prisma does not fail when it is used after its end, it opens
+    connections again: a wrong order is silent;
+  - never `enableShutdownHooks()`: `runProcess` calls the same hooks with a limit, and exits;
+  - never rely on `AmqpConnection.close()` to stop the consumers: it does not.
+    `RabbitSubscribers` cancels them by their tags. A quorum queue counts a cancelled consumer
+    until its last message is settled: a test waits for the line `no longer consuming`;
+  - `preStop + SHUTDOWN_DRAIN_TIMEOUT_MS + 3 s < terminationGracePeriodSeconds` (`k8s:check`);
+  - a probe has no line, no metric and no span (`isProbe`); the 503 of `ready` does not pass the
+    filter of the API;
+  - `src/instrumentation.ts` handles no signal: it leaves its shutdown under
+    `Symbol.for('oms.telemetry.shutdown')`, and `runProcess` calls it last;
+  - a test app that listens, or a `close()`, runs the same phases:
+    `services/payments/test/payments/shutdown.e2e-spec.ts` needs `RABBITMQ_PREFETCH` above 1;
+  - the lifecycle, the health module and `bootstrap.ts` are copied in the three other services: a
+    fix in one is made in the others.
 - **The system as a whole is tested by four scenarios, not by a fifth suite of rules**
   (ADR 0022; `devtools/system`, `docker-compose.system.yml`, `pnpm test:system`). All four
   services from their images, and a test that knows what a client and an operator know: the
@@ -587,8 +614,8 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     database and no queue. What it cannot see through its three windows is a finding;
   - it waits with `eventually()` only, and for the history of the order (`STOCK_RELEASED`)
     where the order of two commands matters. Never a sleep;
-  - a new queue with a consumer is a line in `CONSUMED_QUEUES` (`test/setup/global.ts`): the
-    run starts when every queue has its consumer, and an event published before that is lost;
+  - the run starts when every service is `healthy`, which is when each of its queues has its
+    consumer: an event published before that is lost. A new service has a `healthcheck`;
   - one file, serial, on a stack built from nothing: the scenarios spend the seeded stock
     and share the provider. A scenario gives the settings of `fake-psp` back, and none uses
     `failureRate` (it would open the circuit of payments for the next ones);
@@ -762,6 +789,8 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   (not in its `opts` through a BullMQ instrumentation), a trace id is not the correlation
   id, and a row of the outbox, a delayed message and a notification carry the context, which
   the conventions do not foresee (`docs/conventions-backlog.md` §26).
+- `ready` of the api does not check Redis and the broker (`ops/health.md` §1 asks for both), and
+  the process does not call `enableShutdownHooks()` (§2): `docs/conventions-backlog.md` §30, §31.
 - `POST …/orders/{id}/cancel` has two success statuses, 204 and 202
   (`http/controller.md`: one status per route): `docs/conventions-backlog.md` §16.
 - `OrderSaga` does not extend `AggregateRoot`: it records no events, and its version is

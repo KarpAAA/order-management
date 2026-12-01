@@ -1397,3 +1397,69 @@ for (const key of keys) expect(known.has(key), `${at}: ${key} is not in env.sche
 per entrypoint, a Service only for a process that is called, migrations as Jobs with a Secret
 of their own, generated ConfigMaps, no CPU limit, `enableServiceLinks: false`, a tag is never
 reused, and a check of the rendered manifests in CI.
+
+## 30. What `ready` checks is what the process cannot work without
+
+Step 5.3 · 2026-12-01 · Status: open
+
+**Conventions say:** `ops/health.md` §1: `ready` checks the database and Redis, and with
+`broker: rabbitmq` the broker.
+
+**What we did:** the entrypoint module lists the checks of its process. The api: Postgres. The
+worker: Postgres, Redis, the broker with its consumers. And the api opens no connection to the
+broker at all.
+
+**Why:** Redis is a cache in the api and the broker is behind the outbox: it works without both.
+They are shared by all replicas, so a check of them takes every replica out at once, and a part
+that is missing becomes an API that is gone. (Envoy happens to soften that: with less than half
+of its endpoints healthy it asks them all.)
+
+**Assessment:** good, and general wherever the outbox is.
+
+**Example:** `HealthModule.requiring(DatabaseCheck)` in `api.module.ts`,
+`HealthModule.requiring(DatabaseCheck, RedisCheck, BrokerCheck)` in `worker.module.ts`.
+
+**Proposed change:** §1: `ready` checks what the process cannot answer without, listed in its
+entrypoint module; a dependency with a fallback is not checked. With `outbox: yes` the api process
+does not import the broker module. The broker check (connected, every subscription started) is
+verified now.
+
+## 31. The end of a process
+
+Step 5.3 · 2026-12-01 · Status: open
+
+**Conventions say:** `ops/health.md` §2: `app.enableShutdownHooks()`, drain, then disconnect, a
+drain timeout below the grace period. `ops/tracing.md`: nothing about when the SDK shuts down.
+`services/broker.md` §5: the registrar closes the connection after the running handlers end.
+
+**What we did:** `runProcess` in place of `enableShutdownHooks()`; a phase for each half
+(`onModuleDestroy`: stop the entries and wait; `onApplicationShutdown`: close the resources);
+`Connection: close` while draining; the SDK last, through a global symbol; consumers cancelled by
+their tags; the BullMQ workers closed in the first phase; `preStop` for a process with clients.
+
+**Why:** each of these was wrong with the hooks alone. Nest sends the signal to itself and PID 1
+ignores it. It has no drain timeout to set. Prisma closes in `onModuleDestroy` by every example,
+two phases before the HTTP server and the queues, and then opens connections again in silence.
+`close()` of `@golevelup/nestjs-rabbitmq` 9.1 does not cancel the consumers. `server.close()`
+does not end a connection in use. The SDK that listens to SIGTERM traces no drain.
+
+**Assessment:** good and general, a hundred lines a service. Measured: 68–76 errors per rolling
+update before, 0 in six.
+
+**Example:**
+
+```ts
+export function start(module: Type, { port, setup }: ProcessOptions): void {
+  void runProcess(async () => {
+    const app = await NestFactory.create<NestExpressApplication>(module, { bufferLogs: true });
+    …
+    return { app, state: app.get(ShutdownState), log, drainTimeoutMs };
+  });
+}
+```
+
+**Proposed change:** §2 with the order and the phases, the sum
+`preStop + drain + telemetry < grace`, and a template of `runProcess`; `process-model.md` §3 calls it
+in `start()`; `tracing.md`: the preload handles no signal; `broker.md` §5: cancel by tag, then wait;
+`queues.md`: workers close in `onModuleDestroy`. A test of the order counts the connections left in
+the database: nothing else shows it.

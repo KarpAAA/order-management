@@ -18,7 +18,7 @@ db-roles: owner + payments_app  # DATABASE_ADMIN_URL migrates; DATABASE_URL read
 outbox: yes                     # table `outbox` + a relay in this process (ADR 0014)
 broker: rabbitmq                # in: queue `payments.commands`; out: exchange `events`
 queue: none                     # no BullMQ, no Redis
-processes: worker               # one process: a broker consumer, the relay of the outbox, the cleanups of the outbox and the inbox; no HTTP
+processes: worker               # one process: a broker consumer, the relay of the outbox, the cleanups of the outbox and the inbox; HTTP for its probes only (HEALTH_PORT, ADR 0032)
 dlq: alert                      # a command given up → `payments.commands.dlq` + an `error` line + `broker_messages_parked_total` (ADR 0027)
 cron: none                      # the cleanups of the outbox and of the inbox are timers of the process (`*_CLEANUP_INTERVAL_MS`)
 validation: zod                 # messages through `parseMessage()` of @oms/contracts; env through zod

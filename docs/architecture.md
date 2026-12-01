@@ -22,7 +22,7 @@ flowchart LR
 
   api --> pg[("PostgreSQL<br/>api db")]
   worker --> pg
-  api -- "reserve-stock, charge-payment, their cancellations" --> rabbit
+  worker -- "reserve-stock, charge-payment, their cancellations (the outbox)" --> rabbit
   rabbit -- "payments.commands" --> payments
   payments -- "payment-succeeded / -failed / -cancelled" --> rabbit
   rabbit -- "api.payment-events, api.inventory-events" --> worker
@@ -46,7 +46,7 @@ flowchart LR
   rabbit -- "inventory.commands" --> inventory
   inventory -- "stock-reserved / -failed / -released / -adjusted" --> rabbit
   inventory --> invdb[("PostgreSQL<br/>inventory db")]
-  api -- "orders.order-placed, -paid, … (with the recipient)" --> rabbit
+  worker -- "orders.order-placed, -paid, … (with the recipient)" --> rabbit
   rabbit -- "notifications.order-events" --> notifications
   notifications --> notdb[("PostgreSQL<br/>notifications db")]
   notifications -- "SMTP" --> mail["mail server<br/>(dev: Mailpit)"]
@@ -83,8 +83,8 @@ message (ADR 0012); **BullMQ** for jobs inside one service; **PostgreSQL** datab
 
 - One repository, four services. `services/api`: one image, two entrypoints,
   `src/entrypoints/main.api.ts` (HTTP) and `main.worker.ts` (queue and broker consumers, the
-  relay of the outbox, no HTTP). `services/payments`: its own image, one entrypoint,
-  `main.worker.ts` (a broker consumer and the relay of its outbox, no HTTP).
+  relay of the outbox; HTTP for its probes only). `services/payments`: its own image, one entrypoint,
+  `main.worker.ts` (a broker consumer and the relay of its outbox; HTTP for its probes only).
   `services/inventory`: the same shape as payments, with a database of its own.
   `services/notifications`: one entrypoint as well, `main.worker.ts`: a broker consumer, the
   dispatcher that sends what the consumer wrote, and two cleanups; no outbox, because it
@@ -110,6 +110,10 @@ message (ADR 0012); **BullMQ** for jobs inside one service; **PostgreSQL** datab
   out between the pods of the api, request by request (ADR 0031). The databases, Redis, the broker, the mail server, the provider and the
   observability stack stay in compose, and a pod reaches them by the names compose gives them
   (`ExternalName` to the host).
+- Every process answers `/health/live` and `/health/ready`, and leaves in one order when it is
+  told to stop: not ready, the entries, the work under way, the resources, the telemetry
+  (ADR 0032). The api has no connection to the broker: what it sends is a row of the outbox,
+  which the worker relays.
 - Every process logs JSON lines to stdout through one logger (pino behind `LOGGER`), and a
   line written while a request, a message or a job is handled carries its `correlationId`
   (ADR 0023). The id starts at the HTTP entry of the api (`x-correlation-id` of the caller,
@@ -537,7 +541,6 @@ message is an error in the log; it is put back through the management UI ("Move 
 | notifications has no migration checker and no mutation run               | One migration, applied on an empty database by its e2e suite                                                                                                                                                                                                                               | open: a checker like the one of the api                                                   |
 | No rate limiting                                                         | A noisy tenant is not limited; brute force on `/auth/login` is not throttled                                                                                                                                                                                                               | deferred: roadmap 2.10, second pass                                                       |
 | An error body has no `correlationId`; `fake-psp` logs no trace           | The id of a refused request is in the header `x-correlation-id` only. `fake-psp` has no SDK: its lines carry the correlation id and no `traceId` (ADR 0026)                                                                                                                                | open                                                                                      |
-| No health checks, no graceful shutdown                                   | Compose/k8s cannot tell "started" from "ready"; in-flight jobs are cut on stop                                                                                                                                                                                                             | Step 5                                                                                    |
 | Nothing reads the logs and the metrics of the pods                       | `alloy` reads the containers of compose and Prometheus has static targets: in the cluster the dashboards see traces only (ADR 0030)                                                                                                                                                        | Step 5 (5.8)                                                                              |
 | The cluster reaches the host by a name of Docker Desktop                 | `host.docker.internal` does not exist for the nodes of kind on a Linux machine (ADR 0029)                                                                                                                                                                                                  | Step 5 (5.5: the stores move into the cluster)                                            |
 | `Location` on two 201s points nowhere                                    | `POST /auth/register` and `POST /workspaces/{id}/members` return a `Location` without a GET route behind it                                                                                                                                                                                | open: a GET route or another URL, decided with the API                                    |

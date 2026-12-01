@@ -461,6 +461,16 @@ pnpm k8s:load                      & rem 40 requests a second: their answers, an
 pnpm k8s:load -- --restart         & rem the same while every pod of the api is replaced
 ```
 
+**Probes and the end of a process** (ADR 0032). To see them:
+
+```cmd
+kubectl --context kind-oms -n oms get endpointslices -l kubernetes.io/service-name=api -w
+kubectl --context kind-oms -n oms get pods -w
+docker compose stop postgres    & rem api and worker: 0/1, no restart; then: docker compose start postgres
+docker compose stop rabbitmq    & rem the workers: 0/1; the api takes orders; then: start rabbitmq
+kubectl --context kind-oms -n oms rollout restart deployment/worker
+```
+
 The manifests are in `k8s/`: `base` (the same everywhere), `components/pod-defaults` (what
 every pod has), `migrations` (the Jobs), `overlays/local` (this cluster). A setting is a line
 of `overlays/local/services/<service>.config.env`. The secrets are `*.secrets.env` beside

@@ -19,7 +19,7 @@ outbox: no                      # the service publishes nothing; `notifications`
 broker: rabbitmq                # in: queue `notifications.order-events` on the exchange `events`; out: nothing
 mail: smtp                      # nodemailer behind the port `Mailer`; dev and tests: Mailpit
 queue: none                     # no BullMQ, no Redis
-processes: worker               # one process: a broker consumer, the dispatcher, the cleanups of the notifications and the inbox; no HTTP
+processes: worker               # one process: a broker consumer, the dispatcher, the cleanups of the notifications and the inbox; HTTP for its probes only (HEALTH_PORT, ADR 0032)
 dlq: alert                      # an event given up → `notifications.order-events.dlq` + an `error` line + `broker_messages_parked_total`; a mail given up → `FAILED` + an `error` line + `notifications_dispatched_total{outcome="given_up"}` (ADR 0027)
 cron: none                      # the dispatcher and the cleanups are timers of the process
 validation: zod                 # messages through `parseMessage()` of @oms/contracts; env through zod
