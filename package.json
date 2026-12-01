@@ -34,6 +34,7 @@
     "k8s:seed": "node devtools/k8s/deploy.mjs seed",
     "k8s:diff": "node devtools/k8s/deploy.mjs diff",
     "k8s:url": "node devtools/k8s/deploy.mjs url",
+    "k8s:failover": "node devtools/k8s/failover.mjs",
     "k8s:load": "node devtools/k8s/load.mjs",
     "k8s:check": "node devtools/k8s/check.mjs",
     "demo:orders": "node devtools/demo/place-orders.mjs",
