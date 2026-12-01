@@ -439,9 +439,10 @@ cluster (ADR 0030). Stop `pnpm dev` and the `app` profile first: they read the s
 ```cmd
 pnpm infra:up
 pnpm k8s:up
-pnpm k8s:deploy    & rem build and push the images, migrate, apply, wait for the rollout
+pnpm k8s:deploy    & rem build and push the images, migrate, apply, wait, print the address of the API
 kubectl --context kind-oms -n oms get pods -o wide
-kubectl --context kind-oms -n oms port-forward svc/api 3000:80
+pnpm k8s:url       & rem the address again: the port is another after every k8s:stop
+set DEMO_API_URL=http://127.0.0.1:<port>
 pnpm demo:orders -- --count 20
 ```
 
@@ -450,6 +451,15 @@ pnpm demo:orders -- --count 20
 | `pnpm k8s:images` | build and push only                                                         |
 | `pnpm k8s:diff`   | what the manifests would change in the cluster, with the tags last deployed |
 | `pnpm k8s:check`  | the manifests build, are valid and keep our rules; needs no cluster         |
+
+**The way in** (ADR 0031): a load balancer (cloud-provider-kind) → Envoy (Envoy Gateway) → the
+pods of the api, `/v1` only.
+
+```cmd
+kubectl --context kind-oms -n oms get gateway,httproute
+pnpm k8s:load                      & rem 40 requests a second: their answers, and the share of each pod
+pnpm k8s:load -- --restart         & rem the same while every pod of the api is replaced
+```
 
 The manifests are in `k8s/`: `base` (the same everywhere), `components/pod-defaults` (what
 every pod has), `migrations` (the Jobs), `overlays/local` (this cluster). A setting is a line

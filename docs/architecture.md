@@ -106,7 +106,8 @@ message (ADR 0012); **BullMQ** for jobs inside one service; **PostgreSQL** datab
   `migrate-inventory`, `migrate-notifications` compose services), never part of `CMD`.
 - The five processes also run in a local Kubernetes cluster (ADR 0029, 0030): a Deployment
   each, api and payments in two copies, the migrations as Jobs before them, a Service for the
-  api only. The databases, Redis, the broker, the mail server, the provider and the
+  api only, and in front of it a Gateway: Envoy takes the requests for `/v1` and shares them
+  out between the pods of the api, request by request (ADR 0031). The databases, Redis, the broker, the mail server, the provider and the
   observability stack stay in compose, and a pod reaches them by the names compose gives them
   (`ExternalName` to the host).
 - Every process logs JSON lines to stdout through one logger (pino behind `LOGGER`), and a

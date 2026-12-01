@@ -1,7 +1,7 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 5: Kubernetes**, 5.2 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+Current step: **Step 5: Kubernetes**, 5.2 and 5.4 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
@@ -97,8 +97,10 @@ pnpm test:system       # the four services from their images in compose project 
 pnpm test:migrations   # guard + fresh + drift (migrate diff) + upgrade on base seed (Testcontainers)
 pnpm test:rules        # promtool on the SLO recording rules (devtools/observability/rules; Docker)
 pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50)
-pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, created or started; k8s:stop keeps it, k8s:down deletes it (devtools/k8s)
+pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway and cloud-provider-kind, created or started; k8s:stop keeps it, k8s:down deletes it (devtools/k8s)
 pnpm k8s:deploy        # images → registry, migration Jobs, then the five Deployments from k8s/ (namespace oms); k8s:images, k8s:diff; needs infra:up + k8s:up
+pnpm k8s:url           # where the API of the cluster is reached from this machine: the port is another at every start
+pnpm k8s:load          # a steady stream through the Gateway: what it got, and from which pod (-- --rate 40, --seconds 20, --restart: during a rolling update)
 pnpm k8s:check         # k8s/ builds, is valid (kubeconform) and keeps our rules; Docker, no cluster
 pnpm k8s:memory on     # 8 GB for WSL while working here, `off` puts .wslconfig back; takes effect after `wsl --shutdown`, which the person does
 pnpm test:mutation     # Stryker on orders domain/ + application/ + money.ts; report only (reports/mutation)
@@ -563,6 +565,18 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   - no `latest` and no tag pushed twice with another content;
   - the root of a container is read-only: a process that writes a file writes to `/tmp`;
   - the cluster, `pnpm dev` and the `app` profile read the same queues: one at a time.
+- **The way in is the Gateway API** (ADR 0031; Envoy Gateway and cloud-provider-kind,
+  `devtools/k8s/addons.mjs`; the Gateway in `overlays/local/platform`, the HTTPRoute in
+  `base/api`). Consequences:
+  - only `/v1` is open. A new public path is a rule of an HTTPRoute and a line in `PUBLIC_PATHS`
+    of `devtools/k8s/check.mjs`; what else a process serves gets no route;
+  - Envoy sends to the addresses of the pods, read from the EndpointSlice, and chooses for every
+    request. A pod that is not ready gets nothing: there is no other switch;
+  - no retries in a route: a `POST` with no `Idempotency-Key` would be done twice;
+  - `TRUST_PROXY_HOPS` is the exact number of proxies that write `X-Forwarded-For` (1 in the
+    cluster, 0 elsewhere): one too many, and a caller writes its own address;
+  - the address is `pnpm k8s:url`; never write a port of it into a file;
+  - stop a `kubectl` you have started by its own PID, never by its image name.
 - **The system as a whole is tested by four scenarios, not by a fifth suite of rules**
   (ADR 0022; `devtools/system`, `docker-compose.system.yml`, `pnpm test:system`). All four
   services from their images, and a test that knows what a client and an operator know: the

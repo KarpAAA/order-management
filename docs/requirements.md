@@ -225,6 +225,15 @@ unique key (409), and `cancel`, `fulfill`, `archive` and `PATCH` by `version` an
 | AUTH-006 | Every non-public route without a token, with a malformed, wrongly signed or expired token → `401 UNAUTHORIZED`.                                  | `api` |
 | AUTH-007 | `GET /me` → the user (`id`, `email`, `createdAt`) and all memberships (`workspaceId`, `workspaceName`, `workspaceSlug`, `role`).                 | `api` |
 
+## NET: the address of a caller (Step 5.4)
+
+What stands in front of the api writes `X-Forwarded-For` (`docs/adr/0031-inbound-traffic.md`).
+
+| ID      | Requirement                                                                                                                                   | Level |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| NET-001 | With one trusted proxy the address a refused login is logged with is the one that proxy wrote; what the caller put before it is not believed. | `api` |
+| NET-002 | With no trusted proxy it is the address of the connection, and the header is not read.                                                        | `api` |
+
 ## TEN: tenancy and isolation
 
 | Id      | Requirement                                                                                                                                                                                                                    | Level       |
