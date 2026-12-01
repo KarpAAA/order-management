@@ -79,7 +79,7 @@ function connectRegistry() {
 }
 
 async function waitForNodes() {
-  const ready = () => attempt(KUBECTL, ['--context', CONTEXT, 'get', '--raw', '/readyz']);
+  const ready = () => attemptKubectl(['get', '--raw', '/readyz']);
   for (let tries = 1; ready().status !== 0; tries += 1) {
     if (tries === 180) {
       console.error('the API server does not answer');

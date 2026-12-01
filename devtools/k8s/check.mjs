@@ -1,0 +1,121 @@
+// `pnpm k8s:check`: what can be said about the manifests without a cluster (docs/adr/0030).
+// They build, they are valid objects of the Kubernetes version of devtools/k8s/kind.yaml, and
+// the rules of this project hold. Runs in the CI job `static`.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { parseAllDocuments } from 'yaml';
+
+import { ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
+import { attempt, KUBECTL, read, ROOT } from './shell.mjs';
+
+const KUBECONFORM = 'ghcr.io/yannh/kubeconform:v0.7.0';
+const VERSION = readFileSync(join(ROOT, 'devtools', 'k8s', 'kind.yaml'), 'utf8').match(
+  /kindest\/node:v([\d.]+)/,
+)[1];
+
+ensureSecrets();
+const release = writeRelease(
+  new Map([...IMAGES.keys()].map((image) => [image, 'check'])),
+  '.check',
+);
+const rendered = [PLATFORM, release.migrations, release.services].map((path) =>
+  read(KUBECTL, ['kustomize', path]),
+);
+
+const { status } = attempt(
+  'docker',
+  [
+    'run',
+    '--rm',
+    '--interactive',
+    KUBECONFORM,
+    '-strict',
+    '-summary',
+    '-kubernetes-version',
+    VERSION,
+  ],
+  { input: rendered.join('\n---\n'), stdio: ['pipe', 'inherit', 'inherit'] },
+);
+if (status !== 0) process.exit(status ?? 1);
+
+const objects = rendered.flatMap((text) => parseAllDocuments(text).map((doc) => doc.toJS()));
+const problems = [];
+const expect = (ok, problem) => ok || problems.push(problem);
+
+/** The settings a service knows: the keys of its env.schema.ts. */
+const settingsOf = (service) => {
+  const source = readFileSync(join(ROOT, 'services', service, 'src/config/env.schema.ts'), 'utf8');
+  return new Set([...source.matchAll(/^ {2}([A-Z][A-Z0-9_]+):/gm)].map((match) => match[1]));
+};
+
+/** `localhost:5001/oms-payments:check` → payments */
+const serviceOf = (image) => IMAGES.get(image.replace(/^.*\//, '').replace(/:.*$/, ''))?.service;
+
+const byName = (kind, name) => objects.find((o) => o.kind === kind && o.metadata.name === name);
+
+for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'Deployment' && kind !== 'Job') continue;
+  const pod = spec.template.spec;
+  const at = `${kind} ${metadata.name}`;
+  expect(pod.enableServiceLinks === false, `${at}: enableServiceLinks is not false`);
+  expect(pod.automountServiceAccountToken === false, `${at}: has a token of the API server`);
+  expect(pod.securityContext?.runAsNonRoot === true, `${at}: may run as root`);
+
+  for (const { image, resources, envFrom = [], env = [], securityContext } of pod.containers) {
+    const service = serviceOf(image);
+    if (service === undefined) {
+      problems.push(`${at}: ${image} is not an image of devtools/k8s/release.mjs`);
+      continue;
+    }
+    expect(image.endsWith(':check'), `${at}: ${image} takes no tag from the release`);
+    expect(securityContext?.readOnlyRootFilesystem === true, `${at}: may write to its image`);
+    expect(resources?.requests?.cpu && resources.requests.memory, `${at}: requests are missing`);
+    expect(resources?.limits?.memory, `${at}: no limit of memory`);
+    // a limit of CPU makes the process wait on a node that has nothing else to do
+    expect(!resources?.limits?.cpu, `${at}: has a limit of CPU`);
+
+    const sources = envFrom.map(({ configMapRef, secretRef }) =>
+      configMapRef ? byName('ConfigMap', configMapRef.name) : byName('Secret', secretRef.name),
+    );
+    expect(!sources.includes(undefined), `${at}: reads a ConfigMap or a Secret that is not made`);
+    const keys = [
+      ...sources.flatMap((s) => Object.keys(s?.data ?? {})),
+      ...env.map(({ name }) => name),
+    ];
+    if (kind === 'Job') {
+      expect(keys.join() === 'DATABASE_ADMIN_URL', `${at}: gets ${keys}, not the owner alone`);
+      continue;
+    }
+    expect(!keys.includes('DATABASE_ADMIN_URL'), `${at}: gets the owner of the tables`);
+    // a setting nobody reads is a misspelt one: zod ignores it and takes the default
+    const known = settingsOf(service);
+    for (const key of keys) expect(known.has(key), `${at}: ${key} is not in env.schema.ts`);
+  }
+
+  if (kind === 'Deployment') {
+    const labels = Object.entries(spec.selector.matchLabels);
+    expect(
+      labels.every(([key, value]) => spec.template.metadata.labels[key] === value),
+      `${at}: its selector does not find its pods`,
+    );
+  }
+}
+
+for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'Service' || spec.type === 'ExternalName') continue;
+  const found = objects.some(
+    (o) =>
+      o.kind === 'Deployment' &&
+      Object.entries(spec.selector).every(
+        ([key, value]) => o.spec.template.metadata.labels[key] === value,
+      ),
+  );
+  expect(found, `Service ${metadata.name}: its selector finds no pod`);
+}
+
+if (problems.length > 0) {
+  console.error(problems.map((problem) => `✖ ${problem}`).join('\n'));
+  process.exit(1);
+}
+console.log(`${objects.length} objects, the rules hold`);

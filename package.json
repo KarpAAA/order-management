@@ -29,6 +29,10 @@
     "k8s:stop": "node devtools/k8s/cluster.mjs stop",
     "k8s:down": "node devtools/k8s/cluster.mjs down",
     "k8s:memory": "node devtools/k8s/memory.mjs",
+    "k8s:images": "node devtools/k8s/deploy.mjs images",
+    "k8s:deploy": "node devtools/k8s/deploy.mjs deploy",
+    "k8s:diff": "node devtools/k8s/deploy.mjs diff",
+    "k8s:check": "node devtools/k8s/check.mjs",
     "demo:orders": "node devtools/demo/place-orders.mjs",
     "system:down": "docker compose -p oms-system -f docker-compose.yml -f docker-compose.system.yml --profile app down -v",
     "db:migrate": "pnpm --filter @oms/api db:migrate",
@@ -55,7 +59,8 @@
     "@commitlint/config-conventional": "21.2.3",
     "husky": "9.1.7",
     "lint-staged": "17.6.0",
-    "prettier": "3.9.9"
+    "prettier": "3.9.9",
+    "yaml": "2.9.1"
   },
   "pnpm": {
     "auditConfig": {

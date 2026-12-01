@@ -1,0 +1,112 @@
+// From the code to the local cluster (docs/adr/0030). Needs `pnpm infra:up` and `pnpm k8s:up`.
+//
+//   pnpm k8s:images    build the images and push them to the registry
+//   pnpm k8s:deploy    the same, then: namespace → migrations → the processes
+//   pnpm k8s:diff      what the last release would change in the cluster now
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import { DEPLOYMENTS, ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
+import {
+  attemptKubectl,
+  kubectl,
+  NAMESPACE,
+  read,
+  readKubectl,
+  REGISTRY,
+  ROOT,
+  run,
+} from './shell.mjs';
+
+const MIGRATIONS = ['--selector', 'app.kubernetes.io/component=migration'];
+const MIGRATIONS_DEADLINE_MS = 300_000;
+
+/**
+ * A tag is never given to another content: the name of the image in the manifest is what
+ * tells a Deployment that there is a new version. A clean tree is its commit; with changes
+ * that are in no commit the content itself is in the tag.
+ */
+function tagOf(imageId) {
+  const commit = read('git', ['rev-parse', '--short=10', 'HEAD']);
+  const dirty = read('git', ['status', '--porcelain']) !== '';
+  return dirty ? `${commit}-${imageId.replace('sha256:', '').slice(0, 10)}` : commit;
+}
+
+/** Image → the tag it was pushed with. */
+function buildAndPush() {
+  const tags = new Map();
+  for (const [image, { service, stage }] of IMAGES) {
+    console.log(`
+== ${image}`);
+    const built = `${image}:k8s`;
+    run('docker', [
+      ...['build', '--file', `services/${service}/Dockerfile`, '--target', stage],
+      // no build record in the image: the same content is the same id
+      ...['--provenance=false', '--tag', built, '.'],
+    ]);
+    const tag = tagOf(read('docker', ['image', 'inspect', '--format', '{{.Id}}', built]));
+    run('docker', ['tag', built, `${REGISTRY}/${image}:${tag}`]);
+    run('docker', ['push', '--quiet', `${REGISTRY}/${image}:${tag}`]);
+    tags.set(image, tag);
+  }
+  return tags;
+}
+
+const inNamespace = (...args) => ['--namespace', NAMESPACE, ...args];
+
+/** The Jobs of the migrations, to their end: one that fails ends the deploy. */
+async function migrate(release) {
+  // the template of a Job cannot be changed, and `migrate deploy` is safe to repeat
+  kubectl(inNamespace('delete', 'jobs', ...MIGRATIONS, '--ignore-not-found'));
+  kubectl(['apply', '--kustomize', release]);
+  const deadline = Date.now() + MIGRATIONS_DEADLINE_MS;
+  const is = (type) => (job) =>
+    (job.status.conditions ?? []).some((c) => c.type === type && c.status === 'True');
+  for (;;) {
+    const jobs = JSON.parse(readKubectl(inNamespace('get', 'jobs', ...MIGRATIONS, '-o', 'json')));
+    const waiting = jobs.items.filter((job) => !is('Complete')(job));
+    if (waiting.length === 0) return;
+    if (waiting.some(is('Failed')) || Date.now() > deadline) return tellAndExit(waiting);
+    await sleep(2000);
+  }
+}
+
+function tellAndExit(jobs) {
+  for (const { metadata } of jobs) {
+    console.error(`\n== ${metadata.name} did not complete`);
+    const job = `job/${metadata.name}`;
+    attemptKubectl(inNamespace('describe', job), { stdio: 'inherit' });
+    attemptKubectl(inNamespace('logs', job, '--tail=40'), { stdio: 'inherit' });
+  }
+  console.error('\nThe processes were not touched.');
+  process.exit(1);
+}
+
+async function deploy() {
+  ensureSecrets();
+  const release = writeRelease(buildAndPush());
+  console.log('\n== namespace and names');
+  kubectl(['apply', '--kustomize', PLATFORM]);
+  console.log('\n== migrations');
+  await migrate(release.migrations);
+  console.log('\n== processes');
+  kubectl(['apply', '--kustomize', release.services]);
+  for (const name of DEPLOYMENTS) {
+    kubectl(inNamespace('rollout', 'status', `deployment/${name}`));
+  }
+  kubectl(inNamespace('get', 'pods', '-o', 'wide'));
+}
+
+/** kubectl answers 1 when there is a difference, which is no failure here. */
+function diff() {
+  const release = join(ROOT, 'k8s', '.release', 'services');
+  const { status } = attemptKubectl(['diff', '--kustomize', release], { stdio: 'inherit' });
+  if (status > 1) process.exit(status);
+}
+
+const command = { images: buildAndPush, deploy, diff }[process.argv[2]];
+if (!command) {
+  console.error('usage: deploy.mjs images | deploy | diff');
+  process.exit(1);
+}
+await command();

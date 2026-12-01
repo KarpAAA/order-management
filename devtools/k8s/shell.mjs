@@ -69,3 +69,10 @@ export const KUBECTL = newestKubectl();
 
 /** kubectl against the local cluster, whatever the current context is. */
 export const kubectl = (args, options) => run(KUBECTL, ['--context', CONTEXT, ...args], options);
+
+/** The same, for a script that reads the answer. */
+export const readKubectl = (args) => read(KUBECTL, ['--context', CONTEXT, ...args]);
+
+/** The same, for a call that may fail. */
+export const attemptKubectl = (args, options) =>
+  attempt(KUBECTL, ['--context', CONTEXT, ...args], options);
