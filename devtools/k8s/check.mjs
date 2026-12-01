@@ -140,7 +140,7 @@ for (const { kind, metadata, spec } of objects) {
 /** The names something in the namespace answers to: ours, and the ones the operators make. */
 const hosts = new Set(
   objects.flatMap(({ kind, metadata: { name } }) => {
-    if (kind === 'Service' || kind === 'Pooler') return [name];
+    if (['Service', 'Pooler', 'RabbitmqCluster'].includes(kind)) return [name];
     if (kind === 'Cluster') return ['rw', 'ro', 'r'].map((suffix) => `${name}-${suffix}`);
     return [];
   }),
@@ -159,6 +159,16 @@ for (const { kind, metadata, data = {} } of objects) {
     const isOwner = key === 'DATABASE_ADMIN_URL';
     expect(!isOwner || !poolers.includes(hostname), `${at} goes through PgBouncer`);
   }
+}
+
+for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'RabbitmqCluster') continue;
+  const at = `RabbitmqCluster ${metadata.name}`;
+  expect(spec.replicas >= 3 && spec.replicas % 2 === 1, `${at}: no majority without a node`);
+  expect(spec.resources?.requests?.memory, `${at}: requests are missing`);
+  expect(spec.resources?.limits?.memory, `${at}: no limit of memory`);
+  const apart = spec.affinity?.podAntiAffinity?.requiredDuringSchedulingIgnoredDuringExecution;
+  expect(apart?.length > 0, `${at}: two nodes on one machine`);
 }
 
 for (const { kind, metadata, spec } of objects) {

@@ -23,7 +23,7 @@ import {
   ROOT,
   run,
 } from './shell.mjs';
-import { applyStores } from './stores.mjs';
+import { applyStores, checkQueues } from './stores.mjs';
 
 const MIGRATIONS = ['--selector', 'app.kubernetes.io/component=migration'];
 const MIGRATIONS_DEADLINE_MS = 300_000;
@@ -111,6 +111,8 @@ async function deploy() {
     kubectl(inNamespace('rollout', 'status', `deployment/${name}`));
   }
   kubectl(inNamespace('get', 'pods', '-o', 'wide'));
+  console.log('\n== queues');
+  checkQueues();
   console.log('\n== the API');
   await url();
 }

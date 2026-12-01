@@ -1,15 +1,7 @@
-# The stores, the broker and the stand-ins run in docker compose on the host (docs/adr/0029).
-# Each has the name of its compose service here, so that a pod says `redis` and not where
-# redis is. An alias changes the name only: the port is the one compose publishes.
-apiVersion: v1
-kind: Service
-metadata:
-  name: rabbitmq
-  namespace: oms
-spec:
-  type: ExternalName
-  externalName: host.docker.internal
----
+# The stand-ins for what is outside, and the observability stack (5.8), run in docker compose on
+# the host (docs/adr/0029). Each has the name of its compose service here, so that a pod says
+# `mailpit` and not where that is. An alias changes the name only: the port is the one compose
+# publishes.
 apiVersion: v1
 kind: Service
 metadata:

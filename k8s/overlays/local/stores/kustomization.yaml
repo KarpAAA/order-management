@@ -10,6 +10,7 @@ labels:
 resources:
   - postgres.yaml
   - postgres-others.yaml
+  - rabbitmq.yaml
   - redis.yaml
 generatorOptions:
   # named in custom resources, where Kustomize does not look for a name to change
