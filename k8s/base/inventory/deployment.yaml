@@ -20,6 +20,7 @@ spec:
             - configMapRef: { name: common-config }
             - secretRef: { name: inventory-secrets }
           ports:
+            - { name: health, containerPort: 3100 }
             - { name: metrics, containerPort: 9464 }
           resources:
             requests: { cpu: 50m, memory: 128Mi }

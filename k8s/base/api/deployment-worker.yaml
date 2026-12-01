@@ -27,6 +27,7 @@ spec:
             - configMapRef: { name: api-config }
             - secretRef: { name: api-secrets }
           ports:
+            - { name: health, containerPort: 3100 }
             - { name: metrics, containerPort: 9464 }
           resources:
             requests: { cpu: 100m, memory: 192Mi }

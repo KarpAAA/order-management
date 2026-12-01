@@ -1,0 +1,31 @@
+# How a pod begins and ends (docs/adr/0032).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: any
+spec:
+  template:
+    spec:
+      # longer than the pause before the signal and SHUTDOWN_DRAIN_TIMEOUT_MS together: what
+      # comes after it is a SIGKILL (k8s:check)
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: app
+          # the boot may take this long; the two below begin after it
+          startupProbe:
+            httpGet: { path: /health/live, port: health }
+            periodSeconds: 2
+            failureThreshold: 45
+            timeoutSeconds: 3
+          # the last resort, so it is patient: 30 s without an answer is a restart
+          livenessProbe:
+            httpGet: { path: /health/live, port: health }
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 3
+          # longer than the 2 s a check of ours may take: the answer comes from us
+          readinessProbe:
+            httpGet: { path: /health/ready, port: health }
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 3

@@ -1,0 +1,19 @@
+# What differs for the process that has clients (docs/adr/0032). Applied after pod-defaults.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          # it answers the probes where it answers its clients: a port that is not served is
+          # what they are to find out
+          startupProbe: { httpGet: { port: http } }
+          livenessProbe: { httpGet: { port: http } }
+          readinessProbe: { httpGet: { port: http } }
+          lifecycle:
+            # the pod works on while Envoy hears that it is leaving: the two do not wait for
+            # each other. The others have no clients, and need no pause
+            preStop: { sleep: { seconds: 5 } }

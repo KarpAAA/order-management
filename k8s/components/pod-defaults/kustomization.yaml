@@ -1,4 +1,4 @@
-# What every pod of ours has, Deployment or Job, said once (docs/adr/0030).
+# What every pod of ours has, Deployment or Job, said once (docs/adr/0030, 0032).
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 patches:
@@ -7,4 +7,6 @@ patches:
   - path: pod.yaml
     target: { kind: Job }
   - path: rollout.yaml
+    target: { kind: Deployment }
+  - path: probes.yaml
     target: { kind: Deployment }

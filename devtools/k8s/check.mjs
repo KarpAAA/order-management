@@ -58,6 +58,14 @@ const settingsOf = (service) => {
 /** `localhost:5001/oms-payments:check` → payments */
 const serviceOf = (image) => IMAGES.get(image.replace(/^.*\//, '').replace(/:.*$/, ''))?.service;
 
+/** The default a setting of a service has, as its env.schema.ts writes it. */
+const defaultOf = (service, key) => {
+  const source = readFileSync(join(ROOT, 'services', service, 'src/config/env.schema.ts'), 'utf8');
+  return Number(
+    source.match(new RegExp(`^  ${key}:.*\\.default\\(([\\d_]+)\\)`, 'm'))[1].replaceAll('_', ''),
+  );
+};
+
 const byName = (kind, name) => objects.find((o) => o.kind === kind && o.metadata.name === name);
 
 for (const { kind, metadata, spec } of objects) {
@@ -100,6 +108,27 @@ for (const { kind, metadata, spec } of objects) {
   }
 
   if (kind === 'Deployment') {
+    const [app] = pod.containers;
+    for (const probe of ['startupProbe', 'livenessProbe', 'readinessProbe']) {
+      const port = app[probe]?.httpGet?.port;
+      expect(
+        app.ports.some(({ name }) => name === port),
+        `${at}: ${probe} asks a port it does not have`,
+      );
+    }
+    // a restart does not bring back what is somewhere else
+    expect(app.livenessProbe?.httpGet?.path === '/health/live', `${at}: liveness asks too much`);
+    expect(spec.strategy?.rollingUpdate?.maxUnavailable === 0, `${at}: may update with fewer pods`);
+    const service = serviceOf(app.image);
+    const settings = app.envFrom.map(({ configMapRef }) => byName('ConfigMap', configMapRef?.name));
+    const set = settings.map((map) => map?.data?.SHUTDOWN_DRAIN_TIMEOUT_MS).find(Boolean);
+    const drainMs = Number(set ?? defaultOf(service, 'SHUTDOWN_DRAIN_TIMEOUT_MS'));
+    const pauseMs = (app.lifecycle?.preStop?.sleep?.seconds ?? 0) * 1000;
+    // and the 3 s the telemetry may take
+    expect(
+      pauseMs + drainMs + 3000 < pod.terminationGracePeriodSeconds * 1000,
+      `${at}: would be killed before its drain is over`,
+    );
     const labels = Object.entries(spec.selector.matchLabels);
     expect(
       labels.every(([key, value]) => spec.template.metadata.labels[key] === value),

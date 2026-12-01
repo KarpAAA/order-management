@@ -13,6 +13,8 @@ resources:
   - payments
 components:
   - ../components/pod-defaults
+patches:
+  - path: api/serving.yaml
 configMapGenerator:
   # the hash of the content is in the name: a changed value is a new version of every
   # Deployment that reads it

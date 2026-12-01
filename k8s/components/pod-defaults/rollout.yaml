@@ -3,8 +3,11 @@ kind: Deployment
 metadata:
   name: any
 spec:
-  # A pod counts once it has run this long: a process that dies at its boot (a setting that
-  # env.schema.ts refuses) stops the rollout while the old version still works.
-  minReadySeconds: 15
+  # one more pod at a time, and an old one leaves only when a new one is ready
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  # a pod that is ready and dies at its first work stops the rollout
+  minReadySeconds: 5
   # and the rollout is called failed after this
   progressDeadlineSeconds: 180
