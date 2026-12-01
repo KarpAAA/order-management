@@ -57,7 +57,8 @@ spec:
   passwordSecret: { name: postgres-app-role }
 ---
 # PgBouncer in transaction mode in front of the primary (docs/adr/0008), for the application role
-# only: the migrations go to postgres-rw as the owner.
+# only: the migrations go to postgres-rw as the owner. What differs from its defaults was measured
+# (docs/adr/0034).
 apiVersion: postgresql.cnpg.io/v1
 kind: Pooler
 metadata:
@@ -68,16 +69,25 @@ spec:
   instances: 2
   pgbouncer:
     poolMode: transaction
-    # of each of the two
     parameters:
+      # of each of the two
       max_client_conn: '250'
       default_pool_size: '10'
       # 15 s by default: that long after a failure every client is refused, also when a new
-      # primary is there (docs/adr/0034)
+      # primary is there
       server_login_retry: '1'
   template:
     metadata: {}
     spec:
+      # with its node one of two is lost, not both. By the label of CloudNativePG: it has its own
+      # app.kubernetes.io/name
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { cnpg.io/poolerName: pgbouncer }
+          matchLabelKeys: [pod-template-hash]
       containers:
         - name: pgbouncer
           resources:
@@ -92,13 +102,28 @@ metadata:
 spec:
   cluster: { name: postgres }
   type: ro
-  instances: 1
+  instances: 2
   pgbouncer:
     poolMode: transaction
-    parameters: { max_client_conn: '500', default_pool_size: '20', server_login_retry: '1' }
+    parameters:
+      # of each of the two
+      max_client_conn: '250'
+      default_pool_size: '10'
+      # 15 s by default: that long after a failure every client is refused, also when a new
+      # primary is there
+      server_login_retry: '1'
   template:
     metadata: {}
     spec:
+      # with its node one of two is lost, not both. By the label of CloudNativePG: it has its own
+      # app.kubernetes.io/name
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { cnpg.io/poolerName: pgbouncer-ro }
+          matchLabelKeys: [pod-template-hash]
       containers:
         - name: pgbouncer
           resources:
