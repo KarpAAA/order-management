@@ -83,6 +83,8 @@ async function waitForNodes() {
 async function up() {
   startRegistry();
   startCluster();
+  // kind starts its nodes with Docker: stopped means stopped, and `k8s:up` starts them
+  run('docker', ['update', '--restart=no', ...nodes()]);
   connectRegistry();
   await waitForNodes();
   kubectl(['get', 'nodes']);
