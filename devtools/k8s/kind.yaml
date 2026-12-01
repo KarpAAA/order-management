@@ -1,0 +1,17 @@
+# The local cluster (docs/adr/0029): kind runs every node as a Docker container.
+# Nodes cannot be added to a running cluster: a change here is `pnpm k8s:down && pnpm k8s:up`.
+# Nothing is lost by that: what runs in it is the manifests of k8s/.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: oms
+nodes:
+  # The image names the Kubernetes version. The digest is the one published with kind v0.33.0:
+  # a node image belongs to its kind release. All four nodes have the same.
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
