@@ -309,6 +309,7 @@ A failover takes seconds (ADR 0034). A client that is told so comes back, with t
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
 | ERR-001 | A request that meets a database that is away, or a server that stopped being the primary, is a 503 `DATABASE_UNAVAILABLE` with `Retry-After`, wherever in the request it happened, and one `error` line. | `unit + api` |
 | ERR-002 | An error that asking again does not repair stays what it was.                                                                                                                                            | `unit`       |
+| ERR-003 | A statement that got no answer for 15 s ends its connection, so that its place in the pool is free; a transaction that pauses is left alone. A connection that does not open in 3 s is given up.         | `int`        |
 
 ## OPS: order history partitions (Step 2.3)
 
