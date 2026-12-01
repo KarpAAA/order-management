@@ -6,17 +6,7 @@
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import {
-  attempt,
-  CLUSTER,
-  CONTEXT,
-  KUBECTL,
-  kubectl,
-  read,
-  REGISTRY,
-  ROOT,
-  run,
-} from './shell.mjs';
+import { attempt, attemptKubectl, CLUSTER, kubectl, read, REGISTRY, ROOT, run } from './shell.mjs';
 
 const REGISTRY_NAME = 'oms-registry';
 const REGISTRY_IMAGE = 'registry:2.8.3';

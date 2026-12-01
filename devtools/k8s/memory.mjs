@@ -3,7 +3,7 @@
 // changes it and puts it back, byte for byte.
 //
 //   pnpm k8s:memory        what is set now
-//   pnpm k8s:memory on     12 GB and 6 processors; the file as it was is kept beside it
+//   pnpm k8s:memory on     8 GB and 6 processors; the file as it was is kept beside it
 //   pnpm k8s:memory off    the file as it was
 //
 // WSL reads the file when it starts. Stopping WSL stops every distribution and every container
@@ -14,7 +14,7 @@ import { join } from 'node:path';
 
 const CONFIG = join(homedir(), '.wslconfig');
 const BACKUP = `${CONFIG}.before-oms`;
-const WANTED = { memory: '12GB', processors: '6' };
+const WANTED = { memory: '8GB', processors: '6' };
 
 // latin1: every byte is a character, so what is written back is what was read
 const textOf = (path) => (existsSync(path) ? readFileSync(path, 'latin1') : '');
