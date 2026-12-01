@@ -1,16 +1,20 @@
 // From the code to the local cluster (docs/adr/0030). Needs `pnpm infra:up` and `pnpm k8s:up`.
 //
 //   pnpm k8s:images    build the images and push them to the registry
-//   pnpm k8s:deploy    the same, then: namespace → migrations → the processes
+//   pnpm k8s:deploy    the same, then: namespace → stores → migrations → the processes
+//   pnpm k8s:seed      the dev data of the seeds, into the stores of the cluster
 //   pnpm k8s:diff      what the last release would change in the cluster now
 //   pnpm k8s:url       where the API is reached from this machine
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { parseAllDocuments } from 'yaml';
+
 import { addressOf } from './addons.mjs';
 import { DEPLOYMENTS, ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
 import {
   attemptKubectl,
+  KUBECTL,
   kubectl,
   NAMESPACE,
   read,
@@ -19,9 +23,15 @@ import {
   ROOT,
   run,
 } from './shell.mjs';
+import { applyStores } from './stores.mjs';
 
 const MIGRATIONS = ['--selector', 'app.kubernetes.io/component=migration'];
 const MIGRATIONS_DEADLINE_MS = 300_000;
+/** Seed → the migration Job it is made of: the same image and owner, another program. */
+const SEEDS = new Map([
+  ['seed-api', 'migrate-api'],
+  ['seed-inventory', 'migrate-inventory'],
+]);
 const GATEWAY = 'public';
 const GATEWAY_DEADLINE_MS = 60_000;
 
@@ -91,6 +101,8 @@ async function deploy() {
   const release = writeRelease(buildAndPush());
   console.log('\n== namespace, names and the way in');
   kubectl(['apply', '--kustomize', PLATFORM]);
+  console.log('\n== stores');
+  applyStores();
   console.log('\n== migrations');
   await migrate(release.migrations);
   console.log('\n== processes');
@@ -129,9 +141,34 @@ function diff() {
   if (status > 1) process.exit(status);
 }
 
-const command = { images: buildAndPush, deploy, diff, url }[process.argv[2]];
+/**
+ * The seeds, from the images of the last deploy. In the cluster and not from here: they are run
+ * as the owner, and nothing but a migration is given its URL.
+ */
+function seed() {
+  const release = join(ROOT, 'k8s', '.release', 'migrations');
+  const objects = parseAllDocuments(read(KUBECTL, ['kustomize', release])).map((d) => d.toJS());
+  const names = [...SEEDS.keys()];
+  const jobs = names.map((name) => {
+    const job = objects.find((o) => o.kind === 'Job' && o.metadata.name === SEEDS.get(name));
+    job.spec.template.spec.containers[0].args = ['node_modules/.bin/tsx', 'prisma/seed.ts'];
+    return { ...job, metadata: { name, namespace: NAMESPACE } };
+  });
+  kubectl(inNamespace('delete', 'jobs', ...names, '--ignore-not-found'));
+  for (const job of jobs) kubectl(['apply', '--filename', '-'], { input: JSON.stringify(job) });
+  kubectl(
+    inNamespace(
+      'wait',
+      '--for=condition=Complete',
+      ...names.map((n) => `job/${n}`),
+      '--timeout=180s',
+    ),
+  );
+}
+
+const command = { images: buildAndPush, deploy, diff, seed, url }[process.argv[2]];
 if (!command) {
-  console.error('usage: deploy.mjs images | deploy | diff | url');
+  console.error('usage: deploy.mjs images | deploy | seed | diff | url');
   process.exit(1);
 }
 await command();

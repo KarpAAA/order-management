@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { parseAllDocuments } from 'yaml';
 
-import { ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
+import { ensureSecrets, IMAGES, PLATFORM, STORES, writeRelease } from './release.mjs';
 import { attempt, KUBECTL, read, ROOT } from './shell.mjs';
 
 const KUBECONFORM = 'ghcr.io/yannh/kubeconform:v0.7.0';
@@ -24,7 +24,7 @@ const release = writeRelease(
   new Map([...IMAGES.keys()].map((image) => [image, 'check'])),
   '.check',
 );
-const rendered = [PLATFORM, release.migrations, release.services].map((path) =>
+const rendered = [PLATFORM, STORES, release.migrations, release.services].map((path) =>
   read(KUBECTL, ['kustomize', path]),
 );
 
@@ -135,6 +135,42 @@ for (const { kind, metadata, spec } of objects) {
       `${at}: its selector does not find its pods`,
     );
   }
+}
+
+/** The names something in the namespace answers to: ours, and the ones the operators make. */
+const hosts = new Set(
+  objects.flatMap(({ kind, metadata: { name } }) => {
+    if (kind === 'Service' || kind === 'Pooler') return [name];
+    if (kind === 'Cluster') return ['rw', 'ro', 'r'].map((suffix) => `${name}-${suffix}`);
+    return [];
+  }),
+);
+const poolers = objects
+  .filter(({ kind }) => kind === 'Pooler')
+  .map(({ metadata }) => metadata.name);
+for (const { kind, metadata, data = {} } of objects) {
+  if (kind !== 'ConfigMap' && kind !== 'Secret') continue;
+  for (const [key, value] of Object.entries(data)) {
+    if (!/_(URL|ENDPOINT)$/.test(key)) continue;
+    const { hostname } = new URL(kind === 'Secret' ? atob(value) : value);
+    const at = `${kind} ${metadata.name}: ${key}`;
+    // a file of secrets is written once and kept: this is how an old address in it is found
+    expect(hosts.has(hostname), `${at} names ${hostname}, which is not in the cluster`);
+    const isOwner = key === 'DATABASE_ADMIN_URL';
+    expect(!isOwner || !poolers.includes(hostname), `${at} goes through PgBouncer`);
+  }
+}
+
+for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'Cluster') continue;
+  const at = `Cluster ${metadata.name}`;
+  expect(spec.resources?.requests?.memory, `${at}: requests are missing`);
+  expect(spec.resources?.limits?.memory, `${at}: no limit of memory`);
+  if (spec.instances === 1) continue;
+  const { dataDurability, failoverQuorum } = spec.postgresql.synchronous ?? {};
+  // asynchronous, a failover loses commits that were acknowledged
+  expect(dataDurability === 'required' && failoverQuorum, `${at}: may lose a commit`);
+  expect(spec.affinity?.podAntiAffinityType === 'required', `${at}: two copies on one node`);
 }
 
 for (const { kind, metadata, spec } of objects) {
