@@ -9,6 +9,8 @@ export interface CuttableUrl {
   /** Ends the connections there are, and refuses new ones. */
   cut(): void;
   mend(): void;
+  /** The connections there are go silent, as to a machine that lost its power; new ones work. */
+  silence(): void;
   close(): Promise<void>;
 }
 
@@ -29,6 +31,10 @@ export async function cuttable(target: string): Promise<CuttableUrl> {
       });
     }
     client.pipe(upstream).pipe(client);
+    client.on('silence', () => {
+      client.unpipe().pause();
+      upstream.unpipe().pause();
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = new URL(target);
@@ -42,6 +48,9 @@ export async function cuttable(target: string): Promise<CuttableUrl> {
     cut,
     mend: () => {
       open = true;
+    },
+    silence: () => {
+      for (const socket of sockets) socket.emit('silence');
     },
     close: () => {
       cut();

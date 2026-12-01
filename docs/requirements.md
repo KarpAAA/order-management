@@ -353,6 +353,7 @@ has not replayed a commit of the primary yet.
 | CCH-004 | Callers that miss the same key together cause one database read, across processes too; a lock is released by its holder only, and a lock nobody releases delays a read and never blocks it.    | `unit + int` |
 | CCH-005 | Redis not answering: the read is served from the database and a write succeeds; nothing fails on the cache.                                                                                    | `unit`       |
 | CCH-006 | The cache is filled from the primary: after a change, a user whose other reads still come from a replica that is behind gets the new product, and keeps getting it.                            | `unit + api` |
+| CCH-007 | A connection to Redis that went silent is given up within seconds and another is opened; meanwhile a command fails after 500 ms.                                                               | `int`        |
 
 ## OBX: transactional outbox (Step 3.4)
 
