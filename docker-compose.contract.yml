@@ -48,7 +48,6 @@ services:
     environment:
       CONTRACT_EMAIL: owner@acme.test
       CONTRACT_PASSWORD: Passw0rd!
-    # the api has no healthcheck: wait for its OpenAPI document instead
     command:
       - --config-file=/contract/schemathesis.toml
       - run
@@ -56,4 +55,4 @@ services:
       - --wait-for-schema=60
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy

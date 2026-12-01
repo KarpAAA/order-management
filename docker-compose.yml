@@ -300,6 +300,21 @@ services:
       OTEL_LOGS_EXPORTER: none
       # GET /metrics for the Prometheus of `lgtm`; a container names its port (docs/adr/0027)
       METRICS_PORT: '9464'
+      # the probes of the worker; the api answers them on its own port (docs/adr/0032)
+      HEALTH_PORT: '3100'
+    # longer than the drain of a process: what comes after it is a SIGKILL (docs/adr/0032)
+    stop_grace_period: 40s
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     ports:
       - '3000:3000'
     depends_on: &app-deps
@@ -318,6 +333,18 @@ services:
     command: ['node', '--require', './dist/instrumentation.js', 'dist/entrypoints/main.worker.js']
     env_file: services/api/.env.example
     environment: *app-env
+    stop_grace_period: 40s
+    healthcheck: &probe
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3100/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     depends_on:
       <<: *app-deps
       api:
@@ -360,6 +387,9 @@ services:
       OTEL_LOGS_EXPORTER: none
       # GET /metrics for the Prometheus of `lgtm`; a container names its port (docs/adr/0027)
       METRICS_PORT: '9464'
+      HEALTH_PORT: '3100'
+    stop_grace_period: 40s
+    healthcheck: *probe
     depends_on:
       migrate-payments:
         condition: service_completed_successfully
@@ -404,6 +434,9 @@ services:
       OTEL_LOGS_EXPORTER: none
       # GET /metrics for the Prometheus of `lgtm`; a container names its port (docs/adr/0027)
       METRICS_PORT: '9464'
+      HEALTH_PORT: '3100'
+    stop_grace_period: 40s
+    healthcheck: *probe
     depends_on:
       migrate-inventory:
         condition: service_completed_successfully
@@ -447,6 +480,9 @@ services:
       OTEL_LOGS_EXPORTER: none
       # GET /metrics for the Prometheus of `lgtm`; a container names its port (docs/adr/0027)
       METRICS_PORT: '9464'
+      HEALTH_PORT: '3100'
+    stop_grace_period: 40s
+    healthcheck: *probe
     depends_on:
       migrate-notifications:
         condition: service_completed_successfully
