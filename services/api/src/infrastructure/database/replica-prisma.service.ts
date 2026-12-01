@@ -9,7 +9,7 @@ import { PrismaClient } from './generated/prisma/client';
 import { MeasuredPrismaPg, measurePool } from './pool.metrics';
 import { PrismaService } from './prisma.service';
 
-import type { OnModuleDestroy } from '@nestjs/common';
+import type { OnApplicationShutdown } from '@nestjs/common';
 
 /**
  * The client of the read replica, WITHOUT tenant scoping (docs/adr/0009-read-replica-routing.md).
@@ -17,7 +17,7 @@ import type { OnModuleDestroy } from '@nestjs/common';
  * routed. Nothing connects at boot: a replica that is down must not stop the process.
  */
 @Injectable()
-export class ReplicaPrismaService implements OnModuleDestroy {
+export class ReplicaPrismaService implements OnApplicationShutdown {
   readonly enabled: boolean;
   readonly client: PrismaClient;
 
@@ -33,7 +33,7 @@ export class ReplicaPrismaService implements OnModuleDestroy {
       : primary;
   }
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     if (this.enabled) await this.client.$disconnect();
   }
 }

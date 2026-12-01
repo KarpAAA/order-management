@@ -17,7 +17,11 @@ import { deliveryOf, retryOrPark } from './retry-or-park';
 import { declareRetryQueues, redeliveries, workQueueOptions } from './retry-topology';
 
 import type { RabbitHandlerConfig } from '@golevelup/nestjs-rabbitmq';
-import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import type {
+  OnApplicationBootstrap,
+  OnApplicationShutdown,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
 
 /** A `@RabbitSubscribe` method: the body of the message, and which delivery of it this is. */
@@ -55,11 +59,15 @@ const subscription = (method: unknown): RabbitHandlerConfig | undefined => {
  * observation in the metrics (docs/adr/0027).
  */
 @Injectable()
-export class RabbitSubscribers implements OnApplicationBootstrap, OnApplicationShutdown {
+export class RabbitSubscribers
+  implements OnApplicationBootstrap, OnModuleDestroy, OnApplicationShutdown
+{
   private readonly log: Logger;
   // a property: the constructor is at the limit of six (quality/code-style.md §2)
   @Inject(METRICS) private readonly metrics!: Metrics;
   private meters!: BrokerMeters;
+  private readonly deliveries = new Set<Promise<unknown>>();
+  private started = false;
 
   constructor(
     private readonly discovery: DiscoveryService,
@@ -79,9 +87,29 @@ export class RabbitSubscribers implements OnApplicationBootstrap, OnApplicationS
       if (typeof instance !== 'object' || instance === null) continue;
       await this.subscribeAll(wrapper.name as string, instance as Methods);
     }
+    this.started = true;
   }
 
-  /** Stops consuming, waits for the handlers that are running, then closes. */
+  /** Every queue of the process has its consumer: an event published now is not missed. */
+  get ready(): boolean {
+    return this.started && this.connection.managedConnection.isConnected();
+  }
+
+  /**
+   * Takes nothing new and waits for the deliveries that are being handled, while everything
+   * they need is still open. The `close()` of the library means to do that and does not: it
+   * cancels through `managedChannel`, which knows no consumer, because the library subscribes
+   * past it (docs/adr/0032).
+   */
+  async onModuleDestroy(): Promise<void> {
+    const { consumerTags } = this.connection;
+    // a consumer of a connection that is gone cannot be cancelled, and need not be
+    await Promise.allSettled(consumerTags.map((tag) => this.connection.cancelConsumer(tag)));
+    this.log.info({ underWay: this.deliveries.size }, 'no longer consuming');
+    while (this.deliveries.size > 0) await Promise.allSettled(this.deliveries);
+  }
+
+  /** Nothing is being handled any more; what the library still has to acknowledge, it does first. */
   async onApplicationShutdown(): Promise<void> {
     await this.connection.close();
   }
@@ -128,8 +156,10 @@ export class RabbitSubscribers implements OnApplicationBootstrap, OnApplicationS
     const subscription = { instance, name, queue, policy };
     await this.connection.createSubscriber(
       async (message, raw) => {
-        await this.correlation.run(correlationOf(raw, message), () =>
-          this.deliver(subscription, message, raw),
+        await this.track(
+          this.correlation.run(correlationOf(raw, message), () =>
+            this.deliver(subscription, message, raw),
+          ),
         );
         return undefined;
       },
@@ -147,12 +177,19 @@ export class RabbitSubscribers implements OnApplicationBootstrap, OnApplicationS
       },
       name,
     );
-    const handler = `${provider}.${name}`;
     const { maxAttempts, delayMs: retryDelayMs } = policy;
-    this.log.info(
-      { handler, exchange: config.exchange, queue, maxAttempts, retryDelayMs },
-      'subscribed',
-    );
+    const fields = { handler: `${provider}.${name}`, exchange: config.exchange, queue };
+    this.log.info({ ...fields, maxAttempts, retryDelayMs }, 'subscribed');
+  }
+
+  /** Under way until it has ended, however it ends: a stop waits for it. */
+  private async track(delivery: Promise<void>): Promise<void> {
+    this.deliveries.add(delivery);
+    try {
+      await delivery;
+    } finally {
+      this.deliveries.delete(delivery);
+    }
   }
 
   /** One delivery to its handler, and its line (ops/logging.md §3). What it throws is thrown on. */

@@ -45,6 +45,9 @@ if (endpoint) {
     ],
   });
   sdk.start();
-  // what is still in the buffer goes out before the process does
-  process.once('SIGTERM', () => void sdk.shutdown());
+  // What is still in the buffers goes out when the work has ended, which the process knows and
+  // this file does not: it leaves the function where runProcess looks for it
+  // (infrastructure/lifecycle/run-process.ts).
+  (globalThis as Record<symbol, unknown>)[Symbol.for('oms.telemetry.shutdown')] = () =>
+    sdk.shutdown();
 }

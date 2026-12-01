@@ -18,6 +18,7 @@ import { createTransactionalAdapter } from './database/transactional.adapter';
 import { EventsModule } from './events/events.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { InboxModule } from './inbox/inbox.module';
+import { LifecycleModule } from './lifecycle/lifecycle.module';
 import { LoggerModule } from './logger/logger.module';
 import { ObservabilityModule } from './observability/observability.module';
 import { OutboxModule } from './outbox/outbox.module';
@@ -35,6 +36,7 @@ import { ReadRoutingModule } from './read-routing/read-routing.module';
     ConfigModule,
     DatabaseModule,
     LoggerModule,
+    LifecycleModule,
     ObservabilityModule,
     ClsModule.forRootAsync({
       global: true,

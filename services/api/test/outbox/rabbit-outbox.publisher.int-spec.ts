@@ -35,7 +35,7 @@ beforeAll(async () => {
   publisher = new RabbitOutboxPublisher(connection, CONFIG);
 });
 afterAll(async () => {
-  await publisher.onModuleDestroy();
+  await publisher.onApplicationShutdown();
   await connection.close();
 });
 
