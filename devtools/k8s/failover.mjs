@@ -10,7 +10,7 @@
 //       --rate 2 --before 10 --after 60 --down 90      orders a second, and seconds
 //
 // Orders are created and placed. A 5xx or a lost connection is counted and the request is sent
-// again with the SAME Idempotency-Key, as a client should. Reads are counted and not repeated. At
+// again with the SAME Idempotency-Key, when Retry-After says, as a client should. Reads are counted and not repeated. At
 // the end everything the API acknowledged is looked for: the orders, their status, and the
 // charges at the provider (fake-psp).
 import { randomUUID } from 'node:crypto';
@@ -73,7 +73,10 @@ async function call(method, path, { body, key, timeoutMs = 10_000 } = {}) {
     body: body && JSON.stringify(body),
   });
   const text = await response.text();
-  return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  const retryAfter = Number(response.headers.get('retry-after') ?? 0);
+  // an error of Envoy is a line of text
+  const isJson = response.headers.get('content-type')?.includes('json');
+  return { status: response.status, retryAfter, body: isJson ? JSON.parse(text) : undefined };
 }
 
 const nameOf = (err) => err.cause?.code ?? err.name;
@@ -94,9 +97,11 @@ async function write(path, body) {
       times.write.push({ at: second(), ms: performance.now() - begun });
       return answer;
     }
-    fail('write', inProgress ? '409 in progress' : answer.status);
+    const byEnvoy = Number.isInteger(answer.status) && !answer.body ? ' of Envoy' : '';
+    fail('write', inProgress ? '409 in progress' : `${answer.status}${byEnvoy}`);
     if (performance.now() - begun > GIVE_UP_MS) return answer;
-    await sleep(500);
+    // some sooner and some later: all at once is what a store that comes back cannot take
+    await sleep((answer.retryAfter || 0.5) * 1000 * (0.5 + Math.random()));
   }
 }
 
@@ -312,7 +317,11 @@ for (const kind of ['write', 'read']) {
   for (const [when, kinds] of at) console.log(`  at ${when} s: ${JSON.stringify(kinds)}`);
 }
 console.log(`acknowledged ${acknowledged.size} orders, ended by ${settledAt} s:`, ended);
-if (refused.length > 0) console.log('refused:', refused);
+if (refused.length > 0) {
+  const kinds = {};
+  for (const what of refused) kinds[what] = (kinds[what] ?? 0) + 1;
+  console.log('refused:', kinds);
+}
 console.log(
   `lost ${lost.length}, done twice ${strangers.length}, charged twice ${twice.length}, ` +
     `charged and not paid ${unpaid.length}, paid and not charged ${uncharged.length}, ` +
