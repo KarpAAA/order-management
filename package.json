@@ -17,7 +17,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "pnpm build:contracts && pnpm -r run typecheck",
-    "test": "pnpm build:contracts && pnpm -r run test",
+    "test": "pnpm build:contracts && pnpm -r --workspace-concurrency=2 run test",
     "test:e2e": "pnpm build:contracts && pnpm -r --workspace-concurrency=1 run test:e2e",
     "test:mutation": "pnpm --filter @oms/api test:mutation",
     "test:migrations": "pnpm --filter @oms/api test:migrations",
