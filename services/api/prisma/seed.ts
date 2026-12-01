@@ -7,6 +7,7 @@ import { Money } from '@shared/domain/money';
 import { PrismaClient } from '../src/infrastructure/database/generated/prisma/client';
 import { DiscountType } from '../src/modules/orders/domain/discount';
 import { calculateTotals } from '../src/modules/orders/domain/order-totals';
+import { createPartitionSql } from '../src/modules/orders/infrastructure/order-event-partitions.sql';
 
 import {
   ARCHIVED_PRODUCTS,
@@ -197,7 +198,18 @@ async function seedWorkspaceData(ws: WorkspaceKey): Promise<void> {
   }
 }
 
+/**
+ * The dates of the seed are fixed and the migration makes the months around its run: the month
+ * of the seed is in the past of an empty database sooner or later.
+ */
+async function seedPartition(): Promise<void> {
+  const at = seedTime(0);
+  const month = { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1 };
+  await prisma.$executeRawUnsafe(createPartitionSql(month));
+}
+
 async function main(): Promise<void> {
+  await seedPartition();
   await seedIdentity(prisma);
   await seedWorkspaceData('acme');
   await seedWorkspaceData('globex');
