@@ -7,7 +7,7 @@ import { DELAYED_EXCHANGE } from '@shared/messaging/delayed';
 
 import { LibraryLogger } from './library-logger';
 
-/** The api process and the worker process each open one under this name. */
+/** The connection of the worker: the api process opens none. */
 export const CONNECTION_NAME = 'api';
 
 /**
@@ -25,7 +25,7 @@ export async function connectRabbit(config: RabbitConfig, logger: Logger): Promi
     ],
     // how many unacknowledged messages the broker hands this process: its concurrency
     prefetchCount: config.prefetch,
-    // boot fails when the broker is not there: a process that cannot publish must not serve
+    // boot fails when the broker is not there: without it the worker has nothing to do
     connectionInitOptions: { wait: true, timeout: 10_000, reject: true },
     // a message survives a broker restart, together with its durable queue
     defaultPublishOptions: { persistent: true },

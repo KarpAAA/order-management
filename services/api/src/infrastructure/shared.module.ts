@@ -19,7 +19,6 @@ import { EventsModule } from './events/events.module';
 import { IdempotencyModule } from './idempotency/idempotency.module';
 import { InboxModule } from './inbox/inbox.module';
 import { LoggerModule } from './logger/logger.module';
-import { MessagingModule } from './messaging/messaging.module';
 import { ObservabilityModule } from './observability/observability.module';
 import { OutboxModule } from './outbox/outbox.module';
 import { QueuesModule } from './queues/queues.module';
@@ -27,8 +26,7 @@ import { ReadRoutingModule } from './read-routing/read-routing.module';
 
 /**
  * The frame every entrypoint imports: config, the logger, CLS + transactions, database,
- * events, queue and broker connections, the write side of the outbox, the inbox, the
- * idempotency keys, and the global HTTP pipeline (the entry of a request, filter, auth guard,
+ * events, queue connections, the write side of the outbox, the inbox, the idempotency keys, and the global HTTP pipeline (the entry of a request, filter, auth guard,
  * Location header, read routing). The HTTP pieces are inert in the worker, which serves no HTTP.
  */
 @Global()
@@ -56,7 +54,6 @@ import { ReadRoutingModule } from './read-routing/read-routing.module';
     }),
     EventsModule,
     QueuesModule,
-    MessagingModule,
     OutboxModule,
     InboxModule,
     IdempotencyModule,
