@@ -1,11 +1,13 @@
 // The local cluster and its registry (docs/adr/0029).
 //
-//   pnpm k8s:up      create them, or start what was stopped; safe to repeat
+//   pnpm k8s:up      create them with the add-ons (addons.mjs), or start what was stopped;
+//                    safe to repeat
 //   pnpm k8s:stop    stop the nodes and the registry: the memory is free, the cluster is kept
 //   pnpm k8s:down    delete the cluster; the registry keeps its images
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { installGateway, startProvider, stopProvider } from './addons.mjs';
 import { attempt, attemptKubectl, CLUSTER, kubectl, read, REGISTRY, ROOT, run } from './shell.mjs';
 
 const REGISTRY_NAME = 'oms-registry';
@@ -87,15 +89,19 @@ async function up() {
   run('docker', ['update', '--restart=no', ...nodes()]);
   connectRegistry();
   await waitForNodes();
+  installGateway();
+  startProvider();
   kubectl(['get', 'nodes']);
 }
 
 function stop() {
+  stopProvider();
   const running = [...nodes(), REGISTRY_NAME].filter((name) => isRunning(name));
   if (running.length > 0) run('docker', ['stop', ...running]);
 }
 
 function down() {
+  stopProvider();
   run('kind', ['delete', 'cluster', '--name', CLUSTER]);
 }
 
