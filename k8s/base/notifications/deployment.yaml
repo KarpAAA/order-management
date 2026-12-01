@@ -1,0 +1,26 @@
+# The events of an order and the dispatcher of the mails.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notifications
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: notifications
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: notifications
+    spec:
+      containers:
+        - name: app
+          image: oms-notifications
+          envFrom:
+            - configMapRef: { name: common-config }
+            - configMapRef: { name: notifications-config }
+            - secretRef: { name: notifications-secrets }
+          ports:
+            - { name: metrics, containerPort: 9464 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }

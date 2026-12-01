@@ -1,0 +1,30 @@
+# `kind` and `name` are only here because a patch must have them: the target picks the objects.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: any
+spec:
+  template:
+    spec:
+      # Without this every pod gets a variable per Service of the namespace, and the one of the
+      # Service `api` would be API_PORT=tcp://…, a setting of ours (env.schema.ts).
+      enableServiceLinks: false
+      # none of our processes asks the API server for anything
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # `USER node` of the image by its number: a name cannot be checked to be non-root
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

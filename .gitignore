@@ -15,3 +15,7 @@ services/*/src/infrastructure/database/generated/
 .claude/settings.local.json
 .claude/rules/shared
 .claude/skills/new-module
+# the secrets of the local cluster (their examples are in git), and what the k8s scripts write
+k8s/**/*.secrets.env
+k8s/.release/
+k8s/.check/

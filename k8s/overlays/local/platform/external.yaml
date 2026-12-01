@@ -1,0 +1,92 @@
+# The stores, the broker and the stand-ins run in docker compose on the host (docs/adr/0029).
+# Each has the name of its compose service here, so that a pod says `redis` and not where
+# redis is. An alias changes the name only: the port is the one compose publishes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: pgbouncer
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-payments
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-inventory
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-notifications
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-psp
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lgtm
+  namespace: oms
+spec:
+  type: ExternalName
+  externalName: host.docker.internal

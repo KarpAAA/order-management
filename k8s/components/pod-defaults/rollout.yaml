@@ -1,0 +1,10 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: any
+spec:
+  # A pod counts once it has run this long: a process that dies at its boot (a setting that
+  # env.schema.ts refuses) stops the rollout while the old version still works.
+  minReadySeconds: 15
+  # and the rollout is called failed after this
+  progressDeadlineSeconds: 180

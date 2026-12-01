@@ -1,0 +1,11 @@
+# The only Service: the api is the only process somebody calls. The others read queues, and
+# the broker shares the messages out between their copies.
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - { name: http, port: 80, targetPort: http }

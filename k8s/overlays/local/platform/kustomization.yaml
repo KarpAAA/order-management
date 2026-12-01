@@ -1,0 +1,8 @@
+# What the rest stands on: the namespace, and names for what is not in the cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs: { app.kubernetes.io/part-of: oms }
+resources:
+  - namespace.yaml
+  - external.yaml
