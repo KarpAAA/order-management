@@ -162,6 +162,22 @@ for (const { kind, metadata, data = {} } of objects) {
 }
 
 for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'StatefulSet') continue;
+  const at = `StatefulSet ${metadata.name}`;
+  const pod = spec.template.spec;
+  expect(pod.enableServiceLinks === false, `${at}: enableServiceLinks is not false`);
+  expect(pod.automountServiceAccountToken === false, `${at}: has a token of the API server`);
+  expect(pod.securityContext?.runAsNonRoot === true, `${at}: may run as root`);
+  expect(spec.volumeClaimTemplates?.length > 0, `${at}: keeps nothing`);
+  for (const { image, resources, securityContext } of pod.containers) {
+    expect(/:\d+\.\d+\.\d+/.test(image), `${at}: ${image} is not one version`);
+    expect(securityContext?.readOnlyRootFilesystem === true, `${at}: may write to its image`);
+    expect(resources?.requests?.memory, `${at}: requests are missing`);
+    expect(resources?.limits?.memory, `${at}: no limit of memory`);
+  }
+}
+
+for (const { kind, metadata, spec } of objects) {
   if (kind !== 'Cluster') continue;
   const at = `Cluster ${metadata.name}`;
   expect(spec.resources?.requests?.memory, `${at}: requests are missing`);
@@ -177,7 +193,7 @@ for (const { kind, metadata, spec } of objects) {
   if (kind !== 'Service' || spec.type === 'ExternalName') continue;
   const found = objects.some(
     (o) =>
-      o.kind === 'Deployment' &&
+      ['Deployment', 'StatefulSet'].includes(o.kind) &&
       Object.entries(spec.selector).every(
         ([key, value]) => o.spec.template.metadata.labels[key] === value,
       ),

@@ -13,6 +13,7 @@ const waitFor = (condition, ...what) =>
 export function applyStores() {
   kubectl(['apply', '--kustomize', STORES]);
   waitFor('condition=Ready', 'clusters.postgresql.cnpg.io', '--all');
+  kubectl(inNamespace('rollout', 'status', 'statefulset/redis', TIMEOUT));
   // the migrations give these roles their rights
   waitFor('jsonpath={.status.applied}=true', 'databaseroles.postgresql.cnpg.io', '--all');
   for (const name of POOLERS) {

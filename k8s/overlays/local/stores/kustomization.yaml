@@ -10,6 +10,7 @@ labels:
 resources:
   - postgres.yaml
   - postgres-others.yaml
+  - redis.yaml
 generatorOptions:
   # named in custom resources, where Kustomize does not look for a name to change
   disableNameSuffixHash: true
