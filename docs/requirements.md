@@ -317,7 +317,7 @@ What stands in front of the api writes `X-Forwarded-For` (`docs/adr/0031-inbound
 ## RPL: read replica and read-your-writes (Step 2.8)
 
 With `DATABASE_REPLICA_URL` set, reads are routed between the primary and an asynchronous
-streaming replica (`docs/adr/0009-read-replica-routing.md`). "Behind" below means the replica
+streaming replica (`docs/adr/0009-read-replica-routing.md`, 0033). "Behind" below means the replica
 has not replayed a commit of the primary yet.
 
 | Id      | Requirement                                                                                                                                                                                                                                           | Level        |
@@ -327,7 +327,8 @@ has not replayed a commit of the primary yet.
 | RPL-003 | A mutating request reads the primary: an order snapshots the price the primary has, whatever the replica still shows.                                                                                                                                 | `api`        |
 | RPL-004 | `GET /me` answers for a user who registered and logged in while the replica was behind.                                                                                                                                                               | `api`        |
 | RPL-005 | Through the replica a tenant still gets only its rows, and the application role sees no tenant row without a tenant.                                                                                                                                  | `api`        |
-| RPL-006 | The position of the primary unreadable → the writer reads the primary until the marker expires. Redis not answering → the read goes to the replica; the replica not answering the position check → to the primary; a write never fails on its marker. | `unit`       |
+| RPL-006 | The position of the primary unreadable → the writer reads the primary until the marker expires. Redis not answering → the read goes to the replica; the replica not answering the position check → to the primary; a write never fails on its marker. | `unit + api` |
+| RPL-007 | With several replicas behind one address a writer sees their writes on every read, whichever of them is behind.                                                                                                                                       | `api`        |
 
 ## CCH: catalog cache (Step 2.9)
 

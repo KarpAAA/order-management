@@ -20,6 +20,7 @@ import type { OnApplicationShutdown } from '@nestjs/common';
 export class ReplicaPrismaService implements OnApplicationShutdown {
   readonly enabled: boolean;
   readonly client: PrismaClient;
+  private readonly log: Logger;
 
   constructor(
     @Inject(databaseConfig.KEY) config: DatabaseConfig,
@@ -27,10 +28,16 @@ export class ReplicaPrismaService implements OnApplicationShutdown {
     @Inject(LOGGER) logger: Logger,
     @Optional() @Inject(METRICS) metrics: Metrics = silentMetrics,
   ) {
+    this.log = logger.child({ context: 'ReadReplica' });
     this.enabled = config.replicaUrl !== undefined;
     this.client = config.replicaUrl
       ? createReplicaClient(config.replicaUrl, config, logger, metrics)
       : primary;
+  }
+
+  /** A read that could have been served here and was not: the primary serves it. */
+  reportUnanswered(err: unknown): void {
+    this.log.warn({ err }, 'the replica did not answer, reading the primary');
   }
 
   async onApplicationShutdown(): Promise<void> {

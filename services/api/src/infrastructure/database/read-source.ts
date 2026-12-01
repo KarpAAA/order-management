@@ -3,24 +3,33 @@ import { ClsService } from 'nestjs-cls';
 
 import type { ScopedPrismaClient } from './database.tokens';
 
-const FROM_REPLICA = Symbol('read.fromReplica');
+const REPLICA = Symbol('read.replica');
+
+/** A read of the replica; `after` is the WAL position the replica must have replayed, if any. */
+export interface ReplicaRead {
+  after?: string;
+}
 
 /**
  * Where the reads of the current request go, held in CLS. The primary unless the request was
- * allowed the replica, which happens in one place: `ReadRoutingInterceptor`, for a GET whose
- * caller has no write the replica is still missing. A mutating request, a job and anything
- * that never asked therefore read the primary.
+ * allowed the replica, which happens in one place: `ReadRoutingInterceptor`, for a GET. A
+ * mutating request, a job and anything that never asked therefore read the primary.
  */
 @Injectable()
 export class ReadSource {
   constructor(private readonly cls: ClsService) {}
 
   fromReplica(): boolean {
-    return this.cls.isActive() && this.cls.get<boolean | undefined>(FROM_REPLICA) === true;
+    return this.current() !== undefined;
   }
 
-  allowReplica(): void {
-    this.cls.set(FROM_REPLICA, true);
+  /** The position a read of the replica waits for: the last write of the caller. */
+  replicaAfter(): string | undefined {
+    return this.current()?.after;
+  }
+
+  allowReplica(read: ReplicaRead): void {
+    this.cls.set(REPLICA, read);
   }
 
   /**
@@ -28,7 +37,11 @@ export class ReadSource {
    * stored (a cache fill), and a stored row must not come from the past.
    */
   requirePrimary(): void {
-    if (this.cls.isActive()) this.cls.set(FROM_REPLICA, false);
+    if (this.cls.isActive()) this.cls.set(REPLICA, undefined);
+  }
+
+  private current(): ReplicaRead | undefined {
+    return this.cls.isActive() ? this.cls.get<ReplicaRead | undefined>(REPLICA) : undefined;
   }
 }
 

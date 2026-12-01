@@ -9,6 +9,9 @@ import type { StartedNetwork, StartedTestContainer } from 'testcontainers';
 
 const PORT = 5432;
 
+/** The names of the two standbys on the run's Docker network: a pooler reaches them by these. */
+export const REPLICA_ALIASES = ['replica-1', 'replica-2'] as const;
+
 /** The entrypoint of the `postgres-replica` service in docker-compose.yml, the same file. */
 const ENTRYPOINT = resolve(__dirname, '../../../../devtools/postgres/replica-entrypoint.sh');
 
@@ -17,10 +20,14 @@ const ENTRYPOINT = resolve(__dirname, '../../../../devtools/postgres/replica-ent
  * replication carries every database, so the database of each test file appears here by
  * itself, a moment after it was created on the primary.
  */
-export function startReplica(network: StartedNetwork): Promise<StartedTestContainer> {
+export function startReplica(
+  network: StartedNetwork,
+  alias: (typeof REPLICA_ALIASES)[number],
+): Promise<StartedTestContainer> {
   return (
     new GenericContainer('postgres:18')
       .withNetwork(network)
+      .withNetworkAliases(alias)
       .withCopyFilesToContainer([
         { source: ENTRYPOINT, target: '/usr/local/bin/replica-entrypoint.sh' },
       ])

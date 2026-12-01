@@ -1,7 +1,7 @@
 // Vitest globalSetup: runs ONCE per `pnpm test:e2e`, in the main process, before any file.
 //  1. Postgres, Redis and RabbitMQ in Testcontainers (random ports, never the dev containers), plus a
-//     PgBouncer in front of that Postgres and a streaming replica behind it, each for the one
-//     file that tests that path;
+//     PgBouncer in front of that Postgres and two streaming replicas behind it (one of them
+//     alone, both behind a pooler), each for the one file that tests that path;
 //  2. `test_template` = migrations (the real `prisma migrate deploy`) + test seed;
 //  3. hands the server URLs to the test files; each file copies the template (db.ts).
 import { execSync } from 'node:child_process';
@@ -15,7 +15,7 @@ import { PrismaClient } from '@infra/database/generated/prisma/client';
 import { seedTest } from '../seed/seed-test';
 
 import { adminQuery, APP_ROLE, databaseUrl, TEMPLATE_DB } from './database-url';
-import { pgBouncerUrl, startPgBouncer } from './pgbouncer';
+import { pgBouncerUrl, startPgBouncer, startReplicaPooler } from './pgbouncer';
 import { startPostgres } from './postgres';
 import { rabbitManagementUrl, startRabbit } from './rabbitmq';
 import { replicaUrl, startReplica } from './replica';
@@ -24,14 +24,16 @@ import type { TestProject } from 'vitest/node';
 
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const network = await new Network().start();
-  const [pg, redis, rabbit, pgBouncer, replica] = await Promise.all([
+  const [pg, redis, rabbit, pgBouncer, replica, secondReplica, replicaPooler] = await Promise.all([
     startPostgres(network),
     new RedisContainer('redis:7-alpine').start(),
     startRabbit(),
     // connects to Postgres on a client's first query, so it may start beside it
     startPgBouncer(network),
     // waits for Postgres by itself, then copies it and streams everything after
-    startReplica(network),
+    startReplica(network, 'replica-1'),
+    startReplica(network, 'replica-2'),
+    startReplicaPooler(network),
   ]);
 
   const serverUrl = databaseUrl(pg.getConnectionUri(), 'postgres');
@@ -62,9 +64,19 @@ export default async function setup(project: TestProject): Promise<() => Promise
   project.provide('rabbitManagementUrl', rabbitManagementUrl(rabbit));
   project.provide('pgBouncerUrl', pgBouncerUrl(pgBouncer));
   project.provide('pgReplicaUrl', replicaUrl(replica, serverUrl));
+  project.provide('pgSecondReplicaUrl', replicaUrl(secondReplica, serverUrl));
+  project.provide('pgReplicaPoolerUrl', pgBouncerUrl(replicaPooler));
 
   return async () => {
-    await Promise.all([pgBouncer.stop(), replica.stop(), pg.stop(), redis.stop(), rabbit.stop()]);
+    await Promise.all([
+      pgBouncer.stop(),
+      replicaPooler.stop(),
+      replica.stop(),
+      secondReplica.stop(),
+      pg.stop(),
+      redis.stop(),
+      rabbit.stop(),
+    ]);
     await network.stop();
   };
 }

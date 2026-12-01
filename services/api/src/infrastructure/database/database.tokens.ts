@@ -14,8 +14,8 @@ export type ScopedPrismaClient = ReturnType<typeof createScopedClient>;
  * - write: `TransactionHost<DbTransactionAdapter>` → `txHost.tx` joins the current
  *   `@Transactional()` (repositories and L1 services). Always the primary.
  * - read:  `READ_DB` → scoped client for query services, outside any transaction. The read
- *   replica for a GET request whose caller has no write the replica is still missing, the
- *   primary for everything else (read-source.ts, docs/adr/0009-read-replica-routing.md).
+ *   replica for a GET request, unless it is still missing a write of the caller; the primary
+ *   for everything else (read-source.ts, docs/adr/0009, 0033).
  *   With no replica configured it is `SCOPED_PRISMA` itself.
  */
 export const SCOPED_PRISMA = Symbol('SCOPED_PRISMA');

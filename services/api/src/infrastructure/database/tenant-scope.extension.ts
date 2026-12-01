@@ -36,6 +36,24 @@ export interface TenantSource {
   workspaceId(): string | undefined;
 }
 
+type Delegate = Record<string, (args: unknown) => Promise<unknown>>;
+
+/** What makes a client one of the read replica (docs/adr/0033). */
+export interface ReplicaOptions {
+  /** The WAL position the reads of this request wait for; `undefined`: none. */
+  after(): string | undefined;
+  /** The scoped client of the primary: it reads what the replica does not have yet. */
+  primary: object;
+  /** The replica did not answer a read that waits for a position. */
+  onError(error: unknown): void;
+}
+
+/** The same operation of the same model on another client. */
+function repeatOn(client: object, model: string, operation: string, args: unknown) {
+  const name = model.charAt(0).toLowerCase() + model.slice(1);
+  return (Reflect.get(client, name) as Delegate)[operation]?.(args);
+}
+
 /**
  * Whether Prisma runs this very operation inside a transaction (the `tx` of `@Transactional()`,
  * or a `$transaction([...])` batch). Asked per operation, not per request: the root client
@@ -107,7 +125,7 @@ function guardUpdate(data: unknown, workspaceId: string, model: string, op: stri
   return data;
 }
 
-export const tenantScope = (tenant: TenantSource) =>
+export const tenantScope = (tenant: TenantSource, replica?: ReplicaOptions) =>
   Prisma.defineExtension((client) =>
     client.$extends({
       name: 'tenant-scope',
@@ -115,10 +133,28 @@ export const tenantScope = (tenant: TenantSource) =>
         $allModels: {
           async $allOperations(params) {
             const { model, operation, args, query } = params;
-            if (!TENANT_MODELS.has(model)) return query(args);
-            const workspaceId = tenant.workspaceId();
-            if (!workspaceId) throw new TenantContextMissingError(model, operation);
-            const scoped = scopeArgs(args, workspaceId, model, operation);
+            const isTenant = TENANT_MODELS.has(model);
+            const workspaceId = isTenant ? tenant.workspaceId() : undefined;
+            if (isTenant && !workspaceId) throw new TenantContextMissingError(model, operation);
+            const scoped = workspaceId ? scopeArgs(args, workspaceId, model, operation) : args;
+            const after = replica?.after();
+            if (replica && after !== undefined) {
+              // The position and the read are one transaction, so one server answers both: a
+              // pooler or a Service may have several replicas behind one address.
+              try {
+                const [[frame], result] = await client.$transaction([
+                  client.$queryRaw<{ replayed: boolean | null }[]>`
+                    SELECT set_config('app.workspace_id', ${workspaceId ?? ''}, true),
+                           pg_last_wal_replay_lsn() >= ${after}::pg_lsn AS replayed`,
+                  query(scoped),
+                ]);
+                if (frame?.replayed === true) return result;
+              } catch (error) {
+                replica.onError(error);
+              }
+              return repeatOn(replica.primary, model, operation, args);
+            }
+            if (!workspaceId) return query(args);
             // Already in a transaction: its first statement set the tenant, and one of our
             // own here would run on another connection.
             if (runsInTransaction(params)) return query(scoped);
@@ -133,5 +169,8 @@ export const tenantScope = (tenant: TenantSource) =>
     }),
   );
 
-export const createScopedClient = (prisma: PrismaClient, tenant: TenantSource) =>
-  prisma.$extends(tenantScope(tenant));
+export const createScopedClient = (
+  prisma: PrismaClient,
+  tenant: TenantSource,
+  replica?: ReplicaOptions,
+) => prisma.$extends(tenantScope(tenant, replica));

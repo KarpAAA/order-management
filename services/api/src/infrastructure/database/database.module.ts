@@ -29,10 +29,17 @@ import { createScopedClient } from './tenant-scope.extension';
         replica: ReplicaPrismaService,
         tenant: TenantContext,
         source: ReadSource,
-      ) =>
-        replica.enabled
-          ? createReadDb(primary, createScopedClient(replica.client, tenant), source)
-          : primary,
+      ) => {
+        if (!replica.enabled) return primary;
+        const scoped = createScopedClient(replica.client, tenant, {
+          after: () => source.replicaAfter(),
+          primary,
+          onError: (error) => {
+            replica.reportUnanswered(error);
+          },
+        });
+        return createReadDb(primary, scoped, source);
+      },
       inject: [SCOPED_PRISMA, ReplicaPrismaService, TenantContext, ReadSource],
     },
   ],

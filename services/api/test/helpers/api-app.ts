@@ -6,7 +6,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
 
-import { appConfig } from '@config/configuration';
+import { appConfig, databaseConfig } from '@config/configuration';
 import { PrismaService } from '@infra/database/prisma.service';
 import { LOG_DESTINATION } from '@infra/logger/logger.module';
 
@@ -45,13 +45,20 @@ const TRANSACTION_FRAME = /^\s*(BEGIN|COMMIT|ROLLBACK|SELECT set_config\()/i;
 export interface ApiAppOptions {
   /** Proxies in front of the api; none unless the test says so. */
   trustProxyHops?: number;
+  /** Another replica than the one of the environment, which is read once per file. */
+  replicaUrl?: string;
 }
 
-export async function createApiApp(options: ApiAppOptions = {}): Promise<ApiApp> {
+export async function createApiApp({
+  replicaUrl,
+  ...options
+}: ApiAppOptions = {}): Promise<ApiApp> {
   const logs = captureLogs();
   const moduleRef = await Test.createTestingModule({ imports: [ApiModule] })
     .overrideProvider(appConfig.KEY)
     .useValue({ ...appConfig(), ...options })
+    .overrideProvider(databaseConfig.KEY)
+    .useValue({ ...databaseConfig(), ...(replicaUrl && { replicaUrl }) })
     // the log of the app goes to memory: every 4xx is a warn by design, and the suite
     // provokes hundreds of them
     .overrideProvider(LOG_DESTINATION)
