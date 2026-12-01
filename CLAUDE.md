@@ -1,7 +1,9 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 5: Kubernetes**, 5.4 and 5.3 done (block B) (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+Current step: **Step 5: Kubernetes**, 5.4 and 5.3 done (block B);
+5.5 (block V) under way: the stores run in the cluster, what is left is at the end of ADR 0034
+(see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
