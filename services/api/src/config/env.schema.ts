@@ -33,7 +33,7 @@ export const envSchema = z.object({
    * The port of the probes of the worker, its only HTTP (docs/adr/0032). The api answers them
    * on API_PORT. The default is this service's own: under `pnpm dev` all share one host.
    */
-  HEALTH_PORT: z.coerce.number().int().min(0).max(65_535).default(3100),
+  HEALTH_PORT: z.coerce.number().int().min(0).max(65_535).default(3104),
 
   /** The lowest level that is written (ops/logging.md §2). */
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
