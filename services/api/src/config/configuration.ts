@@ -17,6 +17,12 @@ export const appConfig = registerAs('app', () => ({
 }));
 export type AppConfig = ConfigType<typeof appConfig>;
 
+export const lifecycleConfig = registerAs('lifecycle', () => ({
+  healthPort: env().HEALTH_PORT,
+  drainTimeoutMs: env().SHUTDOWN_DRAIN_TIMEOUT_MS,
+}));
+export type LifecycleConfig = ConfigType<typeof lifecycleConfig>;
+
 export const loggingConfig = registerAs('logging', () => ({
   level: env().LOG_LEVEL,
   pretty: env().LOG_PRETTY,
@@ -140,6 +146,7 @@ export type OrderSagaConfig = ConfigType<typeof orderSagaConfig>;
 
 export const allConfigs = [
   appConfig,
+  lifecycleConfig,
   loggingConfig,
   metricsConfig,
   databaseConfig,

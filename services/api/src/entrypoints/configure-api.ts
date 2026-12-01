@@ -5,6 +5,8 @@ import { CORRELATION_HEADER } from '@common/messaging/correlation-header';
 import { setupSwagger } from '@common/swagger/setup-swagger';
 import { validationExceptionFactory } from '@common/validation/validation-exception.factory';
 import { appConfig, type AppConfig } from '@config/configuration';
+import { drainConnections } from '@infra/lifecycle/drain-connections';
+import { ShutdownState } from '@infra/lifecycle/shutdown-state';
 import { setupQueueBoard } from '@infra/queues/queue-board';
 
 import { ORDERS_QUEUE } from '@modules/orders';
@@ -21,6 +23,8 @@ import type { NextFunction, Request, Response } from 'express';
 export function configureApi(app: NestExpressApplication): void {
   const config = app.get<AppConfig>(appConfig.KEY);
 
+  // first: whatever answers, its connection ends with it once the process is told to stop
+  app.use(drainConnections(app.get(ShutdownState)));
   // `req.ip` is the caller, as the last trusted proxy has seen it (ops/security.md §1)
   app.set('trust proxy', config.trustProxyHops);
   app.use(helmet({ contentSecurityPolicy: false })); // JSON API; CSP would only break Swagger UI

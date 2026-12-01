@@ -11,8 +11,12 @@ import { captureLogs } from './log-capture';
 
 import type { LogLine } from './log-capture';
 import type { Type } from '@nestjs/common';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 export interface WorkerApp {
+  /** What the port of the probes answers. */
+  probe(path: string): Promise<{ status: number; body: unknown }>;
   /** A provider of the running service: for a test that calls what a timer would. */
   get<T>(token: Type<T>): T;
   /** Every line the service has logged so far, oldest first. */
@@ -30,11 +34,17 @@ export async function createWorkerApp(): Promise<WorkerApp> {
     // what Nest itself says, which the entrypoint hands to the same logger
     .setLogger(new ConsoleLogger({ logLevels: ['fatal'] }))
     .compile();
-  await moduleRef.init(); // module init + bootstrap hooks: the consumer and the dispatcher start
+  const app = moduleRef.createNestApplication({ bodyParser: false });
+  await app.listen(0, '127.0.0.1'); // module init + bootstrap hooks: the consumer and the dispatcher start
 
   return {
-    get: (token) => moduleRef.get(token, { strict: false }),
+    probe: async (path) => {
+      const { port } = (app.getHttpServer() as Server).address() as AddressInfo;
+      const res = await fetch(`http://127.0.0.1:${String(port)}${path}`);
+      return { status: res.status, body: await res.json() };
+    },
+    get: (token) => app.get(token, { strict: false }),
     logs: () => logs.lines(),
-    close: () => moduleRef.close(),
+    close: () => app.close(),
   };
 }

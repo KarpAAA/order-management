@@ -3,17 +3,24 @@
 // two processes do in production (api+worker).
 import { ConsoleLogger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import request from 'supertest';
 
 import { LOG_DESTINATION } from '@infra/logger/logger.module';
 
 import { WorkerModule } from '../../src/entrypoints/worker.module';
 
+import { registeredRoutes } from './api-app';
 import { captureLogs } from './log-capture';
 
 import type { LogLine } from './log-capture';
 import type { Type } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 
 export interface WorkerApp {
+  /** One request to the port of its probes. */
+  http(): ReturnType<typeof request>;
+  /** Every route it serves. */
+  routes(): string[];
   get<T>(token: Type<T> | string | symbol): T;
   /** Every line the worker has logged so far, oldest first. */
   logs(): LogLine[];
@@ -30,11 +37,14 @@ export async function createWorkerApp(): Promise<WorkerApp> {
     // what Nest itself says, which the entrypoint hands to the same logger
     .setLogger(new ConsoleLogger({ logLevels: ['fatal'] }))
     .compile();
-  await moduleRef.init(); // module init + bootstrap hooks: the queue worker and the broker consumer start
+  const app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false });
+  await app.init(); // module init + bootstrap hooks: the queue worker and the broker consumer start
 
   return {
-    get: (token) => moduleRef.get(token),
+    http: () => request(app.getHttpServer()),
+    routes: () => registeredRoutes(app),
+    get: (token) => app.get(token),
     logs: () => logs.lines(),
-    close: () => moduleRef.close(),
+    close: () => app.close(),
   };
 }

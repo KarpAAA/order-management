@@ -87,7 +87,7 @@ interface ExpressLayer {
 }
 
 /** Reads Express 5's router (`app.router.stack`); each route layer knows its path and verbs. */
-function registeredRoutes(app: NestExpressApplication): string[] {
+export function registeredRoutes(app: NestExpressApplication): string[] {
   // Express's own types hide `route.methods`; the router is read as the plain object it is
   const express = app.getHttpAdapter().getInstance() as unknown as {
     router: { stack: ExpressLayer[] };

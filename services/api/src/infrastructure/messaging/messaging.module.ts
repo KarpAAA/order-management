@@ -21,6 +21,6 @@ import { RabbitSubscribers } from './rabbit-subscribers';
     { provide: AmqpConnection, inject: [rabbitConfig.KEY, LOGGER], useFactory: connectRabbit },
     RabbitSubscribers,
   ],
-  exports: [AmqpConnection],
+  exports: [AmqpConnection, RabbitSubscribers],
 })
 export class MessagingModule {}

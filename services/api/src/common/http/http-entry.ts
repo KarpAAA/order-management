@@ -8,6 +8,8 @@ import { secondsSince, type Metrics } from '@shared/observability/metrics';
 import { startCorrelation } from '../messaging/correlation-context';
 import { CORRELATION_HEADER, correlationIdFrom } from '../messaging/correlation-header';
 
+import { isProbe } from './probes';
+
 import type { RequestWithActor } from '../decorators/current-actor.decorator';
 import type { Response } from 'express';
 import type { ClsService } from 'nestjs-cls';
@@ -24,6 +26,8 @@ import type { ClsService } from 'nestjs-cls';
  *    same moment and with the same route: rate, errors and duration are read from that one
  *    histogram.
  *
+ * A probe is none of it: a kubelet asks every few seconds, and waits for nothing.
+ *
  * Here and not in an interceptor: a request a guard refuses, or one that matches no route,
  * is a request too.
  */
@@ -35,6 +39,7 @@ export function httpEntry(logger: Logger, metrics: Metrics) {
     labels: ['method', 'route', 'status'],
   });
   return (cls: ClsService, req: RequestWithActor, res: Response): void => {
+    if (isProbe(req.path)) return;
     const correlationId = correlationIdFrom(req.headers[CORRELATION_HEADER]) ?? newId();
     startCorrelation(cls, correlationId);
     res.setHeader(CORRELATION_HEADER, correlationId);

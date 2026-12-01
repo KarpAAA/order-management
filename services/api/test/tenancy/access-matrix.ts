@@ -80,6 +80,18 @@ let skus = 0;
 export const ROUTES: readonly RouteCase[] = [
   // ── public ─────────────────────────────────────────────────────────────────
   {
+    route: 'GET /health/live',
+    method: 'get',
+    scope: 'public',
+    path: () => '/health/live',
+  },
+  {
+    route: 'GET /health/ready',
+    method: 'get',
+    scope: 'public',
+    path: () => '/health/ready',
+  },
+  {
     route: 'POST /v1/auth/register',
     method: 'post',
     scope: 'public',
