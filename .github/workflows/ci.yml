@@ -29,6 +29,8 @@ jobs:
       - run: pnpm typecheck
       # the SLIs are recording rules of Prometheus: promtool, from its image
       - run: pnpm test:rules
+      # the manifests build, are valid objects and keep our rules; kubectl is in the runner
+      - run: pnpm k8s:check
 
   unit:
     name: unit
