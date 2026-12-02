@@ -25,6 +25,7 @@
     "contract:down": "docker compose -p oms-contract -f docker-compose.yml -f docker-compose.contract.yml --profile app down -v",
     "test:system": "pnpm --filter @oms/system-tests test:system",
     "test:rules": "node devtools/observability/test-rules.mjs",
+    "k8s:infra": "docker compose up -d --wait mailpit lgtm fake-psp",
     "k8s:up": "node devtools/k8s/cluster.mjs up",
     "k8s:stop": "node devtools/k8s/cluster.mjs stop",
     "k8s:down": "node devtools/k8s/cluster.mjs down",
