@@ -5,6 +5,7 @@ import { ConsoleLogger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 
+import { databaseConfig } from '@config/configuration';
 import { LOG_DESTINATION } from '@infra/logger/logger.module';
 
 import { WorkerModule } from '../../src/entrypoints/worker.module';
@@ -27,9 +28,16 @@ export interface WorkerApp {
   close(): Promise<void>;
 }
 
-export async function createWorkerApp(): Promise<WorkerApp> {
+export interface WorkerAppOptions {
+  /** Another size of the pool of the database than the one of `.env.test`. */
+  poolMax?: number;
+}
+
+export async function createWorkerApp({ poolMax }: WorkerAppOptions = {}): Promise<WorkerApp> {
   const logs = captureLogs();
   const moduleRef = await Test.createTestingModule({ imports: [WorkerModule] })
+    .overrideProvider(databaseConfig.KEY)
+    .useValue({ ...databaseConfig(), ...(poolMax && { poolMax }) })
     // the log of the worker goes to memory: a rejected message is an error by design, and
     // the suite provokes them
     .overrideProvider(LOG_DESTINATION)

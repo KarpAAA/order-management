@@ -305,11 +305,12 @@ What stands in front of the api writes `X-Forwarded-For` (`docs/adr/0031-inbound
 A failover takes seconds (ADR 0034). A client that is told so comes back, with the same
 `Idempotency-Key`: a commit that was under way may have gone through.
 
-| Id      | Requirement                                                                                                                                                                                              | Level        |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| ERR-001 | A request that meets a database that is away, or a server that stopped being the primary, is a 503 `DATABASE_UNAVAILABLE` with `Retry-After`, wherever in the request it happened, and one `error` line. | `unit + api` |
-| ERR-002 | An error that asking again does not repair stays what it was.                                                                                                                                            | `unit`       |
-| ERR-003 | A statement that got no answer for 15 s ends its connection, so that its place in the pool is free; a transaction that pauses is left alone. A connection that does not open in 3 s is given up.         | `int`        |
+| Id      | Requirement                                                                                                                                                                                                    | Level        |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| ERR-001 | A request that meets a database that is away, or a server that stopped being the primary, is a 503 `DATABASE_UNAVAILABLE` with `Retry-After`, wherever in the request it happened, and one `error` line.       | `unit + api` |
+| ERR-002 | An error that asking again does not repair stays what it was.                                                                                                                                                  | `unit`       |
+| ERR-003 | A statement that got no answer for 15 s ends its connection, so that its place in the pool is free; a transaction that pauses is left alone. A connection that does not open in 3 s is given up.               | `int`        |
+| ERR-004 | A request, a message and a job hold one connection of the pool at a time: a read inside a transaction is a read of that transaction. With a pool of one, orders are created, placed and paid, several at once. | `unit + api` |
 
 ## OPS: order history partitions (Step 2.3)
 

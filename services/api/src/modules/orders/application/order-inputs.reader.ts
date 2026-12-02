@@ -13,9 +13,11 @@ export interface RequestedItem {
 }
 
 /**
- * What an order needs from other modules, read through their facades before the
- * transaction opens: the workspace terms to snapshot, and catalog data for each line.
- * Whether a product may be ordered (ACTIVE) is decided by the domain from `isActive`.
+ * What an order needs from other modules, read through their facades before the use case
+ * opens its transaction: the workspace terms to snapshot, and catalog data for each line. On a
+ * route with an `Idempotency-Key` a transaction is open already, and the reads are made in it
+ * (docs/adr/0035). Whether a product may be ordered (ACTIVE) is decided by the domain from
+ * `isActive`.
  */
 @Injectable()
 export class OrderInputsReader {

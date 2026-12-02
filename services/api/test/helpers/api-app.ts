@@ -49,11 +49,14 @@ export interface ApiAppOptions {
   replicaUrl?: string;
   /** Another way to the database of this file. */
   databaseUrl?: string;
+  /** Another size of the pool of the primary than the one of `.env.test`. */
+  poolMax?: number;
 }
 
 export async function createApiApp({
   replicaUrl,
   databaseUrl,
+  poolMax,
   ...options
 }: ApiAppOptions = {}): Promise<ApiApp> {
   const logs = captureLogs();
@@ -65,6 +68,7 @@ export async function createApiApp({
       ...databaseConfig(),
       ...(replicaUrl && { replicaUrl }),
       ...(databaseUrl && { url: databaseUrl }),
+      ...(poolMax && { poolMax }),
     })
     // the log of the app goes to memory: every 4xx is a warn by design, and the suite
     // provokes hundreds of them
