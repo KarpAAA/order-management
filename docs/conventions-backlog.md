@@ -1489,3 +1489,40 @@ under load arrives as a code of Prisma, as a code of Postgres inside it, as a co
 
 **Proposed change:** §1 one more row (the database: 503), §2 the port in the filter, and the list
 of shapes in `data/orm/prisma.md`.
+
+## 33. A read of another module inside a transaction that opened above the use case
+
+Step 5.5 · 2026-12-02 · Status: open
+
+**Conventions say:** `application/write-service.md`: a decision on another module's data goes
+through its facade, called before the transaction opens. `data/db-general.md` §8: two handles,
+`read` for query services, outside any transaction.
+
+**What we did:** the `read` handle forwards to the transaction of the current scope when one is
+open (`ReadSource.transaction()`), and the facade read that has to be in a transaction (the address
+of the recipient of an event) uses the `read` handle, not the root client.
+
+**Why:** two transactions open above the use case: the one of the `Idempotency-Key` (§17) and the
+one of `inbox.once()` (§10). A facade read in them took a second connection of the same pool while
+the transaction held the first. A burst of writes filled the pool with transactions waiting for
+their own reads: 10 × 503 of 40 `POST /orders`, with a healthy database (ADR 0034, 0035). A pool of
+its own for the reads moves the wait into PgBouncer, whose server connections are taken by the
+same transactions.
+
+**Assessment:** good. One connection per unit of work is a rule that holds on every level under
+the process. It costs the reads the length of the transaction, which they were inside already.
+
+**Example:**
+
+```ts
+const choose = (): object =>
+  source.transaction() ?? (replica && source.fromReplica() ? replica : primary);
+```
+
+`test/database/one-connection.e2e-spec.ts`: a pool of one, five orders created, placed and paid
+at once.
+
+**Proposed change:** `data/db-general.md` §8: "a unit of work holds one connection; the `read`
+handle inside a transaction is that transaction", with the test of a pool of one.
+`write-service.md`: "before the transaction opens" where the use case opens it; inside one opened
+above it, through the `read` handle.

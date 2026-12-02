@@ -639,8 +639,9 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   `transactional.adapter.ts` (first statement of `@Transactional()`) and the extension (wraps
   a query outside a transaction). Consequences:
   - bind the tenant BEFORE the transaction begins; bound later, the database stays closed;
-  - the scoped root client (`READ_DB`) used inside `@Transactional()` runs on another
-    connection and does not see that transaction's writes: use `txHost.tx` there;
+  - `READ_DB` inside a transaction of the current scope is that transaction (ADR 0035): a
+    unit of work holds one connection, and a second one would wait for the first as soon as
+    the pool is busy. Never read through `PrismaService` inside a transaction;
   - raw SQL or the unscoped client on a tenant table returns nothing without `set_config`;
   - a new table needs `GRANT … TO oms_app` in its migration, and with a `workspace_id` also
     `ENABLE ROW LEVEL SECURITY` + the `tenant_isolation` policy (`migrate diff` sees neither;
