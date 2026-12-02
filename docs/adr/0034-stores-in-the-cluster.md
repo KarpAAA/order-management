@@ -1,6 +1,6 @@
 # 0034 — The stores in the cluster
 
-Date: 2026-12-01 Status: **draft** (5.5 is not finished: see "Left to do" at the end)
+Date: 2026-12-01 Status: accepted (2026-12-02)
 
 ## Context
 
@@ -51,11 +51,32 @@ sent again with the same `Idempotency-Key`. **In every run: 0 lost, 0 done twice
 | node, with the limit (ERR-003)     | 1    | 74 s              | 1939             | 119                  |
 | node, and a TCP limit in PgBouncer | 3    | 67–72 s           | 1870, 3070, 1711 | 172, 205, 162        |
 | node, and the poolers on two nodes | 1    | 71 s              | 4091             | 249                  |
-| pod of RabbitMQ, `--force`         | 1    | —                 | 0                | —                    |
-| pod of Redis, gently               | 2    | —                 | 0 (slower)       | —                    |
+| pod of RabbitMQ, `--force`         | 3    | —                 | 0, 0, 0          | —                    |
+| pod of Redis, gently               | 3    | —                 | 0 (slower), 0    | —                    |
+| pod of `postgres-payments`, gently | 3    | —                 | 0, 0, 0          | —                    |
 
 The client of the first six rows and of the first node run sent again after 500 ms whatever it was
 told; from the second node run on it waits as `Retry-After` says. Those numbers do not compare.
+
+From here on the pool of the api holds one connection per request (ADR 0035):
+
+| What was lost                       | Runs    | New primary after | Write errors  | Until (s of the run) |
+| ----------------------------------- | ------- | ----------------- | ------------- | -------------------- |
+| pod, gently, all of it              | 3       | 5–7 s             | 14, 61, 11    | 20, 28, 19           |
+| the same, the cluster not healed    | 1       | 28 s              | 216           | 66                   |
+| node, load for 60 s after           | 2       | —                 | 449, 491      | 191, 88              |
+| node, load for 120 s after          | 1       | 65 s              | 1853          | 148                  |
+| burst: 40 / 80 / 160 `POST` at once | 3, 3, 2 | —                 | 0 / 0 / 18, 0 | —                    |
+
+`postgres-payments` is one instance: payments waits for it, the orders of those seconds are paid
+later (90–140 s to the last of them, 75 s otherwise), and the client sees nothing. "Not healed":
+a pod deleted a minute after a node came back, before the old primary had joined again: the
+commits waited for a replica that was not there yet. `k8s:failover` now waits, before it breaks
+anything, until the cluster is healthy and both replicas stream.
+
+**The commit** (`pgbench`, `simple-update`, 4 clients, on the primary): `synchronous_commit` on,
+that is `any 1`, 7–10 ms and 400–565 transactions a second; `local` 4.4–5.0 ms and 805–907. The
+copy on a second disk is 3–5 ms a commit.
 
 What was found, and what was changed for it:
 
@@ -84,30 +105,15 @@ What was found, and what was changed for it:
 
 ## Known gaps
 
-- **A burst of writes blocks the pool of the api against itself**, on a healthy cluster too: 40
-  `POST /orders` at once are 30 × 201 and 10 × 503, 80 are 21 and 59. The request holds the
-  transaction of its `Idempotency-Key` and asks the same pool for a second connection
-  (`findSnapshots`, `getWorkspaceTerms` through `READ_DB`). It is older than this step, and it is
-  what makes the recovery after a node long. To decide before 6.3: read through `txHost.tx`, read
-  before the transaction, or another pool for the reads.
+- ~~A burst of writes blocks the pool of the api against itself~~: 40 `POST /orders` at once were
+  30 × 201 and 10 × 503. Decided and done in ADR 0035; the node runs above are after it.
+- **With a node, Envoy answers 503 for a minute after the database is back.** In the last node
+  run the api answered no 503 of its own from 83 s on, and Envoy did until 148 s, with one of the
+  two pods of the api on that node. Not looked into: where the request went, connect failure or
+  no healthy upstream. To look at with 5.7 (placement): a retry on `connect-failure` only, which
+  is safe for a `POST`, since the pod never got it, and the passive health checks of Envoy.
 - A transaction that ran into its own 5 s (`P2028`, expired) is still a 500: one to three a
   failover.
 - One instance of the smaller databases, one worker: with their node they wait.
 - No backup and no PITR: a replica keeps no copy of what was deleted.
 - The password of the broker is in a manifest, dev-only as the others.
-
-## Left to do
-
-1. Measure: RabbitMQ twice more, Redis, `payments` three times each; the node again once or twice
-   with the configuration as it is. Commit latency of `synchronous_commit` on and local
-   (`pgbench`: write the script to `/controller` or stdin, the root is read-only).
-2. `k8s:stop` and `k8s:up`: is the data there.
-3. `pnpm k8s:infra` (mailpit, lgtm, fake-psp only); README → Kubernetes (the stores, seed,
-   failover, what to look at; `docker compose stop postgres` there is out of date);
-   `architecture.md` (lines about compose and `host.docker.internal`, the gap above);
-   `CLAUDE.md` (the gotchas about the stores); ROADMAP `[x]` 5.5 and the gap in 6.3;
-   `conventions-backlog.md`: the limits of the pool.
-4. `pnpm lint && pnpm typecheck && pnpm test`, the e2e suites, `pnpm k8s:check`, `pnpm test:system`
-   once: compose has to have stayed as it was. One e2e run of the api ended before its first test,
-   beside the running cluster; the next was green. The cause was not seen.
-5. Show it live.
