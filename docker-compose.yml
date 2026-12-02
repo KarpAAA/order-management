@@ -154,7 +154,11 @@ services:
       - rabbitmq-data:/var/lib/rabbitmq
       - ./devtools/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
     healthcheck:
-      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      # The check runs as root. Before the server has written its Erlang cookie the CLI writes
+      # one, owned by root, and the server cannot read it and stops: on a new volume, when the
+      # server takes longer than the first interval to start (eacces in its log).
+      test:
+        ['CMD-SHELL', 'test -f /var/lib/rabbitmq/.erlang.cookie && rabbitmq-diagnostics -q ping']
       interval: 5s
       timeout: 5s
       retries: 20
