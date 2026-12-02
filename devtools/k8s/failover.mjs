@@ -47,6 +47,7 @@ const PRODUCTS = [1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15].map(
 /** Longer than any client of ours would wait. */
 const GIVE_UP_MS = 300_000;
 const SETTLE_MS = 300_000;
+const HEAL_MS = 600_000;
 
 // ── the client ──────────────────────────────────────────────────────────────
 let token;
@@ -174,6 +175,38 @@ function switchover() {
   );
 }
 
+/**
+ * A failure in a cluster that has not healed from the last one measures that one: a replica that
+ * has not joined again holds the commits that wait for it.
+ */
+async function healed() {
+  const until = performance.now() + HEAL_MS;
+  for (;;) {
+    const phase = field(['cluster.postgresql.cnpg.io', 'postgres'], '.status.phase');
+    const sql = "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'";
+    const streaming =
+      phase === 'Cluster in healthy state' &&
+      readKubectl([
+        '--namespace',
+        NAMESPACE,
+        'exec',
+        primary(),
+        '-c',
+        'postgres',
+        '--',
+        'psql',
+        '-Atc',
+        sql,
+      ]);
+    if (streaming === '2') return;
+    if (performance.now() > until) {
+      console.error(`the database has not healed: ${phase}, ${streaming || 0} replicas streaming`);
+      process.exit(1);
+    }
+    await sleep(5000);
+  }
+}
+
 const FAILURES = {
   postgres: () => deletePod(primary()),
   node: () => switchOff(field(['pod', primary()], '.spec.nodeName')),
@@ -201,6 +234,7 @@ async function watchPrimary(before) {
 }
 
 // ── the run ─────────────────────────────────────────────────────────────────
+await healed();
 const login = await call('POST', '/v1/auth/login', { body: USER });
 if (login.status !== 200) {
   console.error(`login answered ${login.status}: pnpm k8s:seed?`);
