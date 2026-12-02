@@ -426,20 +426,23 @@ A local cluster of four nodes, each a Docker container (kind), with a registry b
 (k9s is a terminal UI for the cluster).
 
 ```cmd
-pnpm k8s:up        & rem create the cluster and the registry, or start what was stopped
-pnpm k8s:stop      & rem stop them: the memory is free, the cluster is kept
-pnpm k8s:down      & rem delete the cluster (the registry keeps its images)
+pnpm k8s:up        & rem create the cluster, the registry and the operators of the stores, or start what was stopped
+pnpm k8s:stop      & rem stop them: the memory is free, the cluster and its data are kept
+pnpm k8s:down      & rem delete the cluster AND the data of its stores (the registry keeps its images)
 kubectl --context kind-oms get nodes
 k9s --context kind-oms
 ```
 
-**Deploy.** The stores, the broker and the stand-ins stay in compose; the processes run in the
-cluster (ADR 0030). Stop `pnpm dev` and the `app` profile first: they read the same queues.
+**Deploy.** The processes and their stores run in the cluster (ADR 0030, 0034); Mailpit,
+`fake-psp` and Grafana stay in compose. The cluster has data of its own, but it shares the
+provider and the mail server with `pnpm dev` and the `app` profile, and there is no memory for
+both: stop those first.
 
 ```cmd
-pnpm infra:up
+pnpm k8s:infra     & rem mailpit, lgtm and fake-psp: what the cluster still takes from compose
 pnpm k8s:up
-pnpm k8s:deploy    & rem build and push the images, migrate, apply, wait, print the address of the API
+pnpm k8s:deploy    & rem images, the stores (waited for), the migrations, the processes, the address of the API
+pnpm k8s:seed      & rem once: the stores of the cluster start empty, this is the data of the seeds
 kubectl --context kind-oms -n oms get pods -o wide
 pnpm k8s:url       & rem the address again: the port is another after every k8s:stop
 set DEMO_API_URL=http://127.0.0.1:<port>
@@ -451,6 +454,35 @@ pnpm demo:orders -- --count 20
 | `pnpm k8s:images` | build and push only                                                         |
 | `pnpm k8s:diff`   | what the manifests would change in the cluster, with the tags last deployed |
 | `pnpm k8s:check`  | the manifests build, are valid and keep our rules; needs no cluster         |
+| `pnpm k8s:seed`   | the data of the seeds, by Jobs from the images of the last deploy           |
+
+**The stores** (ADR 0034, in `k8s/overlays/local/stores`). CloudNativePG runs `postgres`, the
+database of the api: a primary and two replicas, a node each, and a commit waits until one
+replica has it. PgBouncer is in front of the primary (`pgbouncer`) and of the replicas
+(`pgbouncer-ro`). The databases of payments, inventory and notifications are one instance each,
+Redis a StatefulSet of one, RabbitMQ three nodes by its operator, with a copy of every queue on
+each.
+
+```cmd
+kubectl --context kind-oms -n oms get clusters.postgresql.cnpg.io,poolers,rabbitmqclusters
+kubectl --context kind-oms -n oms get pods -l cnpg.io/cluster=postgres -L cnpg.io/instanceRole -o wide
+kubectl --context kind-oms -n oms exec postgres-1 -c postgres -- psql -d oms -c "select application_name, sync_state from pg_stat_replication"
+```
+
+**Failover** (`devtools/k8s/failover.mjs`). Two orders a second and five reads, the failure after
+10 s, and at the end the account: every order the API acknowledged is looked for, and the
+charges at the provider. A refused write is sent again with the same `Idempotency-Key`, when
+`Retry-After` says.
+
+```cmd
+pnpm k8s:failover -- --target postgres           & rem the pod of the primary is deleted (--force: killed)
+pnpm k8s:failover -- --target switchover         & rem the primary hands over, as in a planned stop
+pnpm k8s:failover -- --target node               & rem the node of the primary is switched off, on again after 90 s
+pnpm k8s:failover -- --target rabbitmq           & rem or redis, payments
+```
+
+It prints the errors by the second and ends with `lost 0, done twice 0, charged twice 0, …`.
+What was measured, and why the settings of the stores differ from their defaults: ADR 0034.
 
 **The way in** (ADR 0031): a load balancer (cloud-provider-kind) → Envoy (Envoy Gateway) → the
 pods of the api, `/v1` only.
@@ -466,8 +498,8 @@ pnpm k8s:load -- --restart         & rem the same while every pod of the api is 
 ```cmd
 kubectl --context kind-oms -n oms get endpointslices -l kubernetes.io/service-name=api -w
 kubectl --context kind-oms -n oms get pods -w
-docker compose stop postgres    & rem api and worker: 0/1, no restart; then: docker compose start postgres
-docker compose stop rabbitmq    & rem the workers: 0/1; the api takes orders; then: start rabbitmq
+kubectl --context kind-oms -n oms patch pooler pgbouncer --type merge -p "{\"spec\":{\"instances\":0}}"
+rem api and worker: 0/1, no restart; then the same with 2 instead of 0
 kubectl --context kind-oms -n oms rollout restart deployment/worker
 ```
 
@@ -478,8 +510,8 @@ them, outside git, copied from their `.example` when missing. A pod that does no
 `kubectl describe pod` when its container has not started, `kubectl logs --previous` when it
 has and died.
 
-**Memory.** The cluster, its seven pods and the compose infrastructure take about 3.3 GB, and
-building the images more for a while. When WSL has too little: `.wslconfig` is one file for the whole machine, so a switch sets it while you work
+**Memory.** The cluster with its stores and processes takes about 4.5 GB, Grafana and the
+stand-ins of compose 0.8 GB more, and building the images more for a while: 8 GB for WSL. When WSL has too little: `.wslconfig` is one file for the whole machine, so a switch sets it while you work
 here and puts it back:
 
 ```cmd

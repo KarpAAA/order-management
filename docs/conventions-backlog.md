@@ -1526,3 +1526,36 @@ at once.
 handle inside a transaction is that transaction", with the test of a pool of one.
 `write-service.md`: "before the transaction opens" where the use case opens it; inside one opened
 above it, through the `read` handle.
+
+## 34. A pool waits without a limit for a machine that is gone
+
+Step 5.5 · 2026-12-02 · Status: open
+
+**Conventions say:** `data/orm/prisma.md`: the pool is the adapter's, its size explicit and from
+config. Nothing about how long it waits.
+
+**What we did:** every `pg` pool of the four services is built with `connectionTimeoutMillis`
+(3 s) and a limit of silence: a connection whose statement got no byte back for 15 s is ended
+(`pool.limits.ts`, ERR-003). ioredis gives up a connection after 1 s, not 10 (CCH-007).
+
+**Why:** `pg` waits without a limit, for a connection and for an answer. A node of the cluster
+that lost its power sends nothing, not even a reset, so TCP goes on sending for a quarter of an
+hour: each statement under way holds its place of the pool that long. With the last place gone
+the process answers nothing beside a database that is well again. Measured in the cluster: a
+killed node was 15 348 errors over 425 s without the limit, 1939 over 119 s with it (ADR 0034).
+
+**Assessment:** good and general: every project with a database on a network has it. The cost is
+that a statement above 15 s is cut, so long work is done in batches, which the conventions ask
+for anyway.
+
+**Example:**
+
+```ts
+super({ connectionTimeoutMillis: CONNECT_TIMEOUT_MS, ...config });
+// …
+stream.setTimeout(silenceMs, onSilence); // ended only when a statement is under way
+```
+
+**Proposed change:** `data/orm/prisma.md`: a connect timeout and a limit of silence on every pool,
+with the reason, and the test of a connection cut by a proxy (`pool-limits.int-spec.ts`).
+`data/cache.md`: the connect timeout of the Redis client.

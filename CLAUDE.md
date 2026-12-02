@@ -1,8 +1,8 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 5: Kubernetes**, 5.4 and 5.3 done (block B);
-5.5 (block V) under way: the stores run in the cluster, what is left is at the end of ADR 0034
+Current step: **Step 5: Kubernetes**, 5.4 and 5.3 done (block B), 5.5 done (block V: the
+stores in the cluster, ADR 0034); next is block H (Г), 5.6 and 5.7
 (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
@@ -54,7 +54,7 @@ logs: stdout                    # JSON lines, pino behind LOGGER, correlationId 
 traces: otlp                    # the SDK is a preload (`node --require ./dist/instrumentation.js`); OTEL_EXPORTER_OTLP_ENDPOINT unset = off (ADR 0025)
 metrics-endpoint: port          # GET /metrics on METRICS_PORT of every process (9464 api, 9465 worker; 0 = off), pulled by Prometheus (ADR 0027)
 health: terminus                # /health/live, /health/ready: the api on API_PORT, the worker on HEALTH_PORT, which serves nothing else (ADR 0032)
-deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in compose
+deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in it too, by operators (ADR 0034); Mailpit, fake-psp, lgtm in compose
 tracker: none
 merge: merge-commit
 testing: vitest                 # projects unit + e2e; test levels per requirement in docs/requirements.md
@@ -100,8 +100,11 @@ pnpm test:system       # the four services from their images in compose project 
 pnpm test:migrations   # guard + fresh + drift (migrate diff) + upgrade on base seed (Testcontainers)
 pnpm test:rules        # promtool on the SLO recording rules (devtools/observability/rules; Docker)
 pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50)
-pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway and cloud-provider-kind, created or started; k8s:stop keeps it, k8s:down deletes it (devtools/k8s)
-pnpm k8s:deploy        # images → registry, migration Jobs, then the five Deployments from k8s/ (namespace oms); k8s:images, k8s:diff; needs infra:up + k8s:up
+pnpm k8s:infra         # mailpit, lgtm, fake-psp: what the cluster takes from compose
+pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway, cloud-provider-kind and the operators of the stores, created or started; k8s:stop keeps it and its data, k8s:down deletes both (devtools/k8s)
+pnpm k8s:deploy        # images → registry, the stores (waited for), migration Jobs, the five Deployments from k8s/ (namespace oms), 3 copies of every queue; k8s:images, k8s:diff; needs k8s:infra + k8s:up
+pnpm k8s:seed          # the seeds as Jobs from the images of the last deploy: the stores of the cluster start empty
+pnpm k8s:failover      # orders while a store dies, then the account: lost, done twice, charged twice (-- --target postgres | switchover | node | rabbitmq | redis | payments, --force)
 pnpm k8s:url           # where the API of the cluster is reached from this machine: the port is another at every start
 pnpm k8s:load          # a steady stream through the Gateway: what it got, and from which pod (-- --rate 40, --seconds 20, --restart: during a rolling update)
 pnpm k8s:check         # k8s/ builds, is valid (kubeconform) and keeps our rules; Docker, no cluster
@@ -548,8 +551,8 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     only, as `localhost:5001/<name>`;
   - never run `wsl --shutdown` or `k8s:memory` without a clear yes: both reach every project
     of the machine.
-- **The processes run in the cluster from `k8s/`, the stores stay in compose** (ADR 0030;
-  Kustomize: `base`, `components/pod-defaults`, `migrations`, `overlays/local`).
+- **The processes run in the cluster from `k8s/`** (ADR 0030; Kustomize: `base`,
+  `components/pod-defaults`, `migrations`, `overlays/local`).
   Consequences:
   - a setting of the cluster is a line in `overlays/local/services/*.config.env`, and only when
     it differs from the default of `env.schema.ts`; a key that schema does not have fails
@@ -567,7 +570,33 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     `k8s/.release/services`, which it wrote;
   - no `latest` and no tag pushed twice with another content;
   - the root of a container is read-only: a process that writes a file writes to `/tmp`;
-  - the cluster, `pnpm dev` and the `app` profile read the same queues: one at a time.
+  - the cluster has stores of its own, but shares `fake-psp` and Mailpit with `pnpm dev` and
+    the `app` profile, and the memory is not there for both: one at a time.
+- **The stores run in the cluster, by their operators** (ADR 0034; `overlays/local/stores`,
+  `devtools/k8s/operators.mjs`, `stores.mjs`). `postgres` is CloudNativePG, three instances on
+  three nodes, `synchronous: any 1` with `dataDurability: required`; PgBouncer is a `Pooler`
+  (`pgbouncer`, `pgbouncer-ro`), two pods each; the three other databases one instance each;
+  Redis a StatefulSet; RabbitMQ three nodes by its operator. Consequences:
+  - a store belongs to the environment: its manifest is in the overlay, never in `base`;
+  - the owner of a database is no superuser and may not create roles: `*_app` is a
+    `DatabaseRole`, there before the migrations, which give it its rights;
+  - every `*_URL` names a host that is in the cluster, and `DATABASE_ADMIN_URL` never names a
+    pooler (`k8s:check`): PgBouncer looks the passwords up in the database, as the app role;
+  - a `Cluster` of more than one instance keeps `dataDurability: required`, `failoverQuorum`
+    and `podAntiAffinityType: required` (`k8s:check`): without them a failover may lose an
+    acknowledged commit, or two copies die with one node;
+  - a setting of a store that differs from its default says why, measured: `server_login_retry`,
+    `smartShutdownTimeout`, `wal_retrieve_retry_interval` (ADR 0034). Change one at a time and
+    measure again with `pnpm k8s:failover`;
+  - `k8s:deploy` waits for all three nodes of RabbitMQ before the processes: a quorum queue
+    gets its copies where nodes are when it is declared. A queue with fewer than three fails the
+    deploy;
+  - every pool of `pg` has `connectionTimeoutMillis` and a limit of silence
+    (`pool.limits.ts`, copied in the four services): a statement sent to a machine that is gone
+    is never answered, and without the limit holds its place for a quarter of an hour;
+  - `k8s:down` deletes the data; `k8s:stop` keeps it. No backup: a replica keeps no copy of
+    what was deleted;
+  - the data of the cluster is not the data of compose: `pnpm k8s:seed` once on a new cluster.
 - **The way in is the Gateway API** (ADR 0031; Envoy Gateway and cloud-provider-kind,
   `devtools/k8s/addons.mjs`; the Gateway in `overlays/local/platform`, the HTTPRoute in
   `base/api`). Consequences:
