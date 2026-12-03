@@ -28,4 +28,6 @@ spec:
             # the CPU of a copy that answers 20–30 requests a second: 210–275m at 20 were
             # measured. The autoscaler counts in shares of it (autoscaler.yaml)
             requests: { cpu: 500m, memory: 192Mi }
-            limits: { memory: 384Mi }
+            # a login hashes with argon2id, 64 MiB a hash, in the four threads of libuv: about
+            # 200 MiB and four at once is 456. At 384 four logins at once killed the copy
+            limits: { memory: 512Mi }
