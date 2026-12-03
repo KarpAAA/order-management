@@ -9,9 +9,10 @@ const TRIES = 20;
  * Applies the manifest of a release unless its first Deployment already runs that version, and
  * waits for its Deployments. Server-side: the CRDs are larger than the annotation a client-side
  * apply would keep them in. Tried again: a webhook of what was installed before answers a
- * moment after it is ready.
+ * moment after it is ready. `adjust` changes what the manifest made before it is waited for: a
+ * Deployment that cannot become ready as released.
  */
-export async function installRelease({ manifest, namespace, deployments, version }) {
+export async function installRelease({ manifest, namespace, deployments, version, adjust }) {
   const inNamespace = (...args) => [...args, '--namespace', namespace];
   const { status, stdout } = attemptKubectl([
     ...inNamespace('get', `deployment/${deployments[0]}`),
@@ -27,6 +28,7 @@ export async function installRelease({ manifest, namespace, deployments, version
       await sleep(3000);
     }
   }
+  adjust?.();
   for (const name of deployments) {
     kubectl(inNamespace('rollout', 'status', `deployment/${name}`, '--timeout=300s'));
   }

@@ -1,13 +1,15 @@
 // The local cluster and its registry (docs/adr/0029).
 //
-//   pnpm k8s:up      create them with the add-ons and the operators (addons.mjs,
-//                    operators.mjs), or start what was stopped; safe to repeat
+//   pnpm k8s:up      create them with the add-ons, the operators and the autoscalers
+//                    (addons.mjs, operators.mjs, autoscaling.mjs), or start what was stopped;
+//                    safe to repeat
 //   pnpm k8s:stop    stop the nodes and the registry: the memory is free, the cluster is kept
 //   pnpm k8s:down    delete the cluster and the data of its stores; the registry keeps its images
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { installGateway, startProvider, stopProvider } from './addons.mjs';
+import { installAutoscaling } from './autoscaling.mjs';
 import { installOperators } from './operators.mjs';
 import { attempt, attemptKubectl, CLUSTER, kubectl, read, REGISTRY, ROOT, run } from './shell.mjs';
 
@@ -91,6 +93,7 @@ async function up() {
   connectRegistry();
   await waitForNodes();
   await installGateway();
+  await installAutoscaling();
   await installOperators();
   startProvider();
   kubectl(['get', 'nodes']);
