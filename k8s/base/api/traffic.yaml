@@ -1,0 +1,37 @@
+# How Envoy treats the addresses of the api between two updates of its list (docs/adr/0037). A
+# node that is gone stays in the list for 40-50 s, until its pods are called not ready; a request
+# sent there waits for a connection that never comes.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: api
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: api }
+  timeout:
+    tcp:
+      # 10 s by default. A connection inside the cluster is made in a millisecond, under any load
+      # this machine takes: one that is not there in a second goes to an address that is gone
+      connectTimeout: 1s
+  # A request that never reached a copy is sent to another, once: nothing of it was done, so it
+  # is safe for a POST with no Idempotency-Key (docs/adr/0018). Never on an answer or a reset after
+  # the request went out: the copy may have done it
+  retry:
+    numRetries: 1
+    retryOn:
+      triggers: [connect-failure, refused-stream, reset-before-request]
+  healthCheck:
+    passive:
+      # a failure of the connection is counted apart from the status of an answer
+      splitExternalLocalOriginErrors: true
+      # one is enough: an address that refuses or does not answer is taken out of the list for
+      # 10 s, then longer each time it fails again
+      consecutiveLocalOriginFailures: 1
+      # an answer of 5xx is the business of the api (a database that is gone answers 503 from
+      # every copy): it takes no copy out
+      consecutive5XxErrors: 0
+      consecutiveGatewayErrors: 0
+      baseEjectionTime: 10s
+      interval: 2s
+      # never more than half: with fewer Envoy sends to them all anyway (panic mode, ADR 0032)
+      maxEjectionPercent: 50

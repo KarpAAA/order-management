@@ -321,6 +321,24 @@ for (const { kind, metadata, spec } of objects) {
   }
 }
 
+/** What Envoy may send again: a request that never reached a copy, so nothing of it was done. */
+const CONNECTION_TRIGGERS = ['connect-failure', 'refused-stream', 'reset-before-request'];
+for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'BackendTrafficPolicy') continue;
+  const at = `BackendTrafficPolicy ${metadata.name}`;
+  for (const { kind: target, name } of spec.targetRefs ?? []) {
+    expect(byName(target, name), `${at}: there is no ${target} ${name}`);
+  }
+  const { retryOn } = spec.retry ?? {};
+  if (!spec.retry) continue;
+  // a status, or a reset after the request went out: the copy may have done it
+  expect(!retryOn?.httpStatusCodes?.length, `${at}: sends again on an answer`);
+  for (const trigger of retryOn?.triggers ?? []) {
+    expect(CONNECTION_TRIGGERS.includes(trigger), `${at}: sends again on ${trigger}`);
+  }
+  expect(retryOn?.triggers?.length > 0, `${at}: sends again on anything`);
+}
+
 if (problems.length > 0) {
   console.error(problems.map((problem) => `✖ ${problem}`).join('\n'));
   process.exit(1);

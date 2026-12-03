@@ -2,7 +2,7 @@
 // of the Gateway API, and what gives a Service of type LoadBalancer an address. `pnpm k8s:up`
 // installs both; safe to repeat.
 import { installRelease } from './install.mjs';
-import { attempt, attemptKubectl, CLUSTER, read, run } from './shell.mjs';
+import { attempt, attemptKubectl, CLUSTER, kubectl, read, run } from './shell.mjs';
 
 /** Its compatibility matrix names the Kubernetes version of kind.yaml. */
 const ENVOY_GATEWAY = 'v1.10.0';
@@ -15,6 +15,30 @@ const PROVIDER_IMAGE =
   'registry.k8s.io/cloud-provider-kind/cloud-controller-manager:v0.12.0@sha256:1b97632e5dfec8f83c7e970cf18cedb9e6b707e272011d712cabf6ab59d323c9';
 const PROVIDER_LABEL = 'io.x-k8s.cloud-provider-kind';
 
+/**
+ * Two controllers on two nodes (docs/adr/0037). The proxies learn the addresses of the pods from
+ * it: with the one copy of the release gone with its node, they kept sending to a pod that was
+ * gone and never heard of its successor. Every copy serves the proxies; one leads the rest.
+ */
+const CONTROLLER = {
+  spec: {
+    replicas: 2,
+    template: {
+      spec: {
+        topologySpreadConstraints: [
+          {
+            topologyKey: 'kubernetes.io/hostname',
+            maxSkew: 1,
+            whenUnsatisfiable: 'DoNotSchedule',
+            labelSelector: { matchLabels: { 'control-plane': 'envoy-gateway' } },
+            matchLabelKeys: ['pod-template-hash'],
+          },
+        ],
+      },
+    },
+  },
+};
+
 /** Its manifest brings the CRDs of the Gateway API. */
 export const installGateway = () =>
   installRelease({
@@ -22,6 +46,11 @@ export const installGateway = () =>
     namespace: ENVOY_GATEWAY_NAMESPACE,
     deployments: ['envoy-gateway'],
     version: ENVOY_GATEWAY,
+    adjust: () =>
+      kubectl([
+        ...['patch', 'deployment/envoy-gateway', '--namespace', ENVOY_GATEWAY_NAMESPACE],
+        ...['--type', 'strategic', '--patch', JSON.stringify(CONTROLLER)],
+      ]),
   });
 
 /**

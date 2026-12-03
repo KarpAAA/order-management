@@ -39,6 +39,26 @@ spec:
       envoyDeployment:
         # every request comes through here: one proxy would be one point to lose
         replicas: 2
+        # two proxies on one node are lost with it; a node that is gone is left as our
+        # processes leave it (docs/adr/0037)
+        pod:
+          topologySpreadConstraints:
+            - topologyKey: kubernetes.io/hostname
+              maxSkew: 1
+              whenUnsatisfiable: DoNotSchedule
+              nodeTaintsPolicy: Honor
+              labelSelector:
+                matchLabels: { gateway.envoyproxy.io/owning-gateway-name: public }
+              matchLabelKeys: [pod-template-hash]
+          tolerations:
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 30
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 30
         container:
           resources:
             requests: { cpu: 50m, memory: 96Mi }

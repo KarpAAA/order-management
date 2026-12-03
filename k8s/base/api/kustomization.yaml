@@ -7,3 +7,4 @@ resources:
   - disruption.yaml
   - route.yaml
   - service.yaml
+  - traffic.yaml
