@@ -4,5 +4,6 @@ resources:
   - deployment-api.yaml
   - deployment-worker.yaml
   - autoscaler.yaml
+  - disruption.yaml
   - route.yaml
   - service.yaml

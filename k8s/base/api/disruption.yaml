@@ -1,0 +1,11 @@
+# A node that is emptied on purpose (`kubectl drain`, an upgrade) takes one copy of the api at a
+# time: the next leaves when its successor is ready (docs/adr/0037). Nothing protects from a node
+# that is simply gone: that is the spread of pod-defaults.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: api }

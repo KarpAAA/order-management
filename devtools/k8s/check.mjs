@@ -178,6 +178,46 @@ for (const { kind, metadata, spec } of objects) {
   expect(spec.maxReplicaCount > 0, `${at}: has no limit of copies`);
 }
 
+/** The fewest copies a Deployment has: its autoscaler's minimum, or its own number. */
+const fewestCopies = (deployment) => {
+  const scaler = objects.find(
+    ({ kind, spec }) =>
+      (kind === 'HorizontalPodAutoscaler' || kind === 'ScaledObject') &&
+      spec.scaleTargetRef.name === deployment.metadata.name,
+  );
+  return scaler?.spec.minReplicas ?? scaler?.spec.minReplicaCount ?? deployment.spec.replicas ?? 1;
+};
+const selects = (selector, deployment) =>
+  Object.entries(selector.matchLabels).every(
+    ([key, value]) => deployment.spec.template.metadata.labels[key] === value,
+  );
+const budgets = objects.filter(({ kind }) => kind === 'PodDisruptionBudget');
+for (const deployment of objects.filter(({ kind }) => kind === 'Deployment')) {
+  const at = `Deployment ${deployment.metadata.name}`;
+  const pod = deployment.spec.template.spec;
+  // two copies on one node are lost with it
+  const spread = (pod.topologySpreadConstraints ?? []).find(
+    ({ topologyKey }) => topologyKey === 'kubernetes.io/hostname',
+  );
+  expect(spread?.maxSkew === 1, `${at}: its copies may stand on one node`);
+  // without it the old copies of a rolling update count against the new ones
+  expect(spread?.matchLabelKeys?.includes('pod-template-hash'), `${at}: spreads across versions`);
+  // a node that is gone: 300 s by default before a copy starts elsewhere
+  for (const taint of ['node.kubernetes.io/unreachable', 'node.kubernetes.io/not-ready']) {
+    const toleration = (pod.tolerations ?? []).find(({ key }) => key === taint);
+    expect(toleration?.tolerationSeconds <= 60, `${at}: waits too long on a node that is gone`);
+  }
+  const covering = budgets.filter(({ spec }) => selects(spec.selector, deployment));
+  // a drain would take every copy at once
+  if (fewestCopies(deployment) >= 2) expect(covering.length === 1, `${at}: has no budget`);
+  // `minAvailable` of one copy forbids a drain for good, `maxUnavailable` allows it anyway
+  else expect(covering.length === 0, `${at}: a budget for one copy`);
+}
+for (const { metadata, spec } of budgets) {
+  const found = objects.some((o) => o.kind === 'Deployment' && selects(spec.selector, o));
+  expect(found, `PodDisruptionBudget ${metadata.name}: its selector finds no pod`);
+}
+
 /** The names something in the namespace answers to: ours, and the ones the operators make. */
 const hosts = new Set(
   objects.flatMap(({ kind, metadata: { name } }) => {
