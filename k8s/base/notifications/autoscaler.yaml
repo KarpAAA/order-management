@@ -11,8 +11,6 @@ spec:
   minReplicaCount: 1
   # a queue that grows may be a mail server that is down: more copies would only knock more
   maxReplicaCount: 3
-  # how often KEDA asks the broker; 30 s by default
-  pollingInterval: 15
   triggers:
     - type: rabbitmq
       metadata:

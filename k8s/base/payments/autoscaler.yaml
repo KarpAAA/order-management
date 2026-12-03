@@ -12,8 +12,6 @@ spec:
   # a queue that grows may be a provider that is down. More copies would call it more, each with
   # a circuit breaker of its own (docs/adr/0020): a small ceiling keeps the harm small
   maxReplicaCount: 3
-  # how often KEDA asks the broker; 30 s by default
-  pollingInterval: 15
   triggers:
     - type: rabbitmq
       metadata:
