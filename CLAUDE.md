@@ -2,8 +2,8 @@
 
 Multi-tenant order management backend, built step by step as a learning project.
 Current step: **Step 5: Kubernetes**, 5.4 and 5.3 done (block B), 5.5 done (block V: the
-stores in the cluster, ADR 0034); next is block H (Г), 5.6 and 5.7
-(see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+stores in the cluster, ADR 0034), 5.6 and 5.7 done (block Г: autoscaling, ADR 0036; placement
+over the nodes, ADR 0037); next is block Ґ, 5.8 (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
@@ -54,7 +54,7 @@ logs: stdout                    # JSON lines, pino behind LOGGER, correlationId 
 traces: otlp                    # the SDK is a preload (`node --require ./dist/instrumentation.js`); OTEL_EXPORTER_OTLP_ENDPOINT unset = off (ADR 0025)
 metrics-endpoint: port          # GET /metrics on METRICS_PORT of every process (9464 api, 9465 worker; 0 = off), pulled by Prometheus (ADR 0027)
 health: terminus                # /health/live, /health/ready: the api on API_PORT, the worker on HEALTH_PORT, which serves nothing else (ADR 0032)
-deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in it too, by operators (ADR 0034); Mailpit, fake-psp, lgtm in compose
+deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in it too, by operators (ADR 0034); autoscaled and spread (ADR 0036, 0037); Mailpit, fake-psp, lgtm in compose
 tracker: none
 merge: merge-commit
 testing: vitest                 # projects unit + e2e; test levels per requirement in docs/requirements.md
@@ -99,9 +99,9 @@ pnpm test:contract     # Schemathesis vs /docs-json in compose project oms-contr
 pnpm test:system       # the four services from their images in compose project oms-system, four scenarios through the HTTP API (devtools/system; SYSTEM_KEEP_STACK=1 leaves it up, pnpm system:down removes it)
 pnpm test:migrations   # guard + fresh + drift (migrate diff) + upgrade on base seed (Testcontainers)
 pnpm test:rules        # promtool on the SLO recording rules (devtools/observability/rules; Docker)
-pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50)
+pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50, --api <k8s:url>)
 pnpm k8s:infra         # mailpit, lgtm, fake-psp: what the cluster takes from compose
-pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway, cloud-provider-kind and the operators of the stores, created or started; k8s:stop keeps it and its data, k8s:down deletes both (devtools/k8s)
+pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway, cloud-provider-kind, metrics-server, KEDA and the operators of the stores, created or started; k8s:stop keeps it and its data, k8s:down deletes both (devtools/k8s)
 pnpm k8s:deploy        # images → registry, the stores (waited for), migration Jobs, the five Deployments from k8s/ (namespace oms), 3 copies of every queue; k8s:images, k8s:diff; needs k8s:infra + k8s:up
 pnpm k8s:seed          # the seeds as Jobs from the images of the last deploy: the stores of the cluster start empty
 pnpm k8s:failover      # orders while a store dies, then the account: lost, done twice, charged twice (-- --target postgres | switchover | node | rabbitmq | redis | payments, --force)
@@ -605,11 +605,40 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   - Envoy sends to the addresses of the pods, read from the EndpointSlice, and chooses for every
     request. A pod that is not ready gets nothing while at least half are; with fewer Envoy asks
     them all (panic mode, ADR 0032);
-  - no retries in a route: a `POST` with no `Idempotency-Key` would be done twice;
+  - no retries in a route: a `POST` with no `Idempotency-Key` would be done twice. The one retry
+    is in `base/api/traffic.yaml`: a request that never reached a copy (`connect-failure`,
+    `refused-stream`, `reset-before-request`), once. Never a status, `reset` or `5xx`
+    (`k8s:check`). A connection has 1 s, and an address that fails one is out for 10 s;
+  - the controller of Envoy Gateway is two copies (`addons.mjs`): it carries no traffic, but
+    with it gone the proxies keep the address of a pod that is gone and never learn of the next;
   - `TRUST_PROXY_HOPS` is the exact number of proxies that write `X-Forwarded-For` (1 in the
     cluster, 0 elsewhere): one too many, and a caller writes its own address;
   - the address is `pnpm k8s:url`; never write a port of it into a file;
   - stop a `kubectl` you have started by its own PID, never by its image name.
+- **The cluster counts the copies, and spreads them over the nodes** (ADR 0036, 0037;
+  `base/*/autoscaler.yaml`, `components/pod-defaults/placement.yaml`, `devtools/k8s/autoscaling.mjs`).
+  Consequences:
+  - a Deployment an autoscaler counts has no line in `replicas:` of the overlay (`k8s:check`):
+    `apply` would set it back at every deploy. `k8s:deploy` takes the number out of what `apply`
+    remembers first (`handOver()`): without that the first deploy sets it to one;
+  - the api scales on its CPU, 70 % of `requests.cpu`: the request is a measure (500m, a copy at
+    20–30 requests a second). A change of what a request costs is a change of when it scales:
+    measure again with `k8s:load` and `kubectl top pods`;
+  - payments and notifications scale on their queue (KEDA, the management API, `protocol: http`:
+    held messages count). The target is `RABBITMQ_PREFETCH` (`k8s:check`), the minimum never 0
+    (the relay of the outbox, readiness is the consumer), the ceiling 3: a queue that grows may be
+    a provider that is down. A new queue to scale is a trigger with `authenticationRef: rabbitmq`;
+  - not scaled: the worker (one relay at a time), inventory (the lock of a hot row), BullMQ (cron
+    ticks only);
+  - every Deployment gets the spread (`maxSkew: 1` by name and `pod-template-hash`) and 30 s on a
+    node that is gone from `pod-defaults` (`k8s:check`). A process of two copies or more has a
+    PodDisruptionBudget `maxUnavailable: 1`, one of one copy has none (`k8s:check`);
+  - no `required` anti-affinity for a process: more copies than nodes are allowed, and a rolling
+    update would have nowhere to go;
+  - the api may take 512 MiB: a login hashes with argon2id, 64 MiB a hash in the four threads of
+    libuv. At 384 four logins at once killed a copy;
+  - copies are not moved back to a node that returns: the spread is even again at the next
+    rollout or scale.
 - **A process says when it can work, and leaves in one order** (ADR 0032;
   `infrastructure/health/`, `infrastructure/lifecycle/`, `entrypoints/bootstrap.ts`).
   Consequences:

@@ -1559,3 +1559,52 @@ stream.setTimeout(silenceMs, onSilence); // ended only when a statement is under
 **Proposed change:** `data/orm/prisma.md`: a connect timeout and a limit of silence on every pool,
 with the reason, and the test of a connection cut by a proxy (`pool-limits.int-spec.ts`).
 `data/cache.md`: the connect timeout of the Redis client.
+
+## 35. The number and the place of the copies of a process
+
+Step 5.6, 5.7 · 2026-12-03 · Status: open
+
+**Conventions say:** `ops/process-model.md` ends at the image and the entrypoints: how many
+copies of a process run, where, and who changes the number, is not said.
+
+**What we did:**
+
+- the api is scaled by a HorizontalPodAutoscaler on its CPU, a share of a request that was
+  measured (`k8s:load` and `kubectl top`), two to four;
+- a process that waits on something outside (payments, notifications) is scaled by KEDA on the
+  length of its queue, counted with the messages it holds, one copy per its prefetch, never to
+  none, with a low ceiling;
+- a process with a lock of one (the relay of the outbox) or a hot row is not scaled;
+- the number of a scaled Deployment is not in a manifest, and the deploy takes it out of what
+  `apply` remembers;
+- every Deployment is spread over the nodes (`maxSkew: 1`, by name and version), leaves a node
+  that is gone after 30 s;
+- a process of two copies or more has a PodDisruptionBudget;
+- the proxy in front retries only a request that never reached a copy (ADR 0036, 0037).
+
+**Why:** without a rule the copies of one process stood on one node, an `apply` set an
+autoscaled number back at every deploy, and the CPU of a process that waits on a provider said
+nothing of its work. A queue that grows because the provider is down would have called for more
+copies to knock on it.
+
+**Assessment:** good and general for every project with `deploy: kubernetes`. The numbers (70 %,
+ten messages, 30 s) are this machine's and are measured again elsewhere.
+
+**Example:**
+
+```yaml
+# k8s/base/payments/autoscaler.yaml
+spec:
+  minReplicaCount: 2 # never none: the relay of its outbox runs in the same process
+  maxReplicaCount: 3 # a queue that grows may be a provider that is down
+  triggers:
+    - type: rabbitmq
+      metadata: { protocol: http, queueName: payments.commands, mode: QueueLength, value: '10' }
+```
+
+**Proposed change:** `ops/process-model.md` (or a new `ops/kubernetes.md` under
+`[deploy: kubernetes]`): what is scaled and on what (CPU for a process that computes, its queue for
+one that waits, nothing for one with a lock of one), never to none for a process whose readiness
+is its consumer, a ceiling for what waits on a provider, no number in the manifest of what an
+autoscaler counts, the spread and the tolerations of every Deployment, a budget from two copies,
+and a retry of the proxy on the failure of a connection only.
