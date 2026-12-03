@@ -1,0 +1,25 @@
+# How many copies of notifications there are (docs/adr/0036): by the events that wait for a mail.
+# A copy mostly waits on the mail server, so its CPU says nothing of the work that is there.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: notifications
+spec:
+  scaleTargetRef: { name: notifications }
+  # never none: its readiness is its consumer, and the first event after a quiet hour would wait
+  # for a process to start
+  minReplicaCount: 1
+  # a queue that grows may be a mail server that is down: more copies would only knock more
+  maxReplicaCount: 3
+  # how often KEDA asks the broker; 30 s by default
+  pollingInterval: 15
+  triggers:
+    - type: rabbitmq
+      metadata:
+        # the management API counts the messages a copy holds and has not settled too
+        protocol: http
+        queueName: notifications.order-events
+        mode: QueueLength
+        # RABBITMQ_PREFETCH: a copy that holds that many is busy
+        value: '10'
+      authenticationRef: { name: rabbitmq }

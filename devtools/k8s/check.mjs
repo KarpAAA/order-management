@@ -158,6 +158,22 @@ for (const { kind, metadata, spec } of objects) {
   }
   // the consumers and the relay of an outbox live in the process: no copy is no work at all
   expect(spec.minReplicaCount >= 1, `${at}: may scale to no copy`);
+  const [app] = target.spec.template.spec.containers;
+  const service = serviceOf(app.image);
+  const maps = app.envFrom.map(({ configMapRef }) => byName('ConfigMap', configMapRef?.name));
+  const prefetch = Number(
+    maps.map((map) => map?.data?.RABBITMQ_PREFETCH).find(Boolean) ??
+      defaultOf(service, 'RABBITMQ_PREFETCH'),
+  );
+  for (const { type, metadata: trigger } of spec.triggers) {
+    if (type !== 'rabbitmq') continue;
+    // the management API counts what a copy holds: it is full at its prefetch
+    expect(trigger.protocol === 'http', `${at}: counts only the messages nobody holds`);
+    expect(
+      Number(trigger.value) === prefetch,
+      `${at}: a copy holds ${prefetch}, not ${trigger.value}`,
+    );
+  }
   // a long queue may be a provider that is down: more copies would only call it more
   expect(spec.maxReplicaCount > 0, `${at}: has no limit of copies`);
 }

@@ -5,6 +5,7 @@ kind: Kustomization
 namespace: oms
 resources:
   - ../../../base
+  - trigger-authentication.yaml
 images:
   - { name: oms-api, newName: localhost:5001/oms-api }
   - { name: oms-payments, newName: localhost:5001/oms-payments }
@@ -13,10 +14,8 @@ images:
 # Only the processes no autoscaler counts: a number here would be set back at every deploy, under
 # whatever load there is (k8s:check, docs/adr/0036).
 replicas:
-  - { name: payments, count: 2 }
   - { name: worker, count: 1 }
   - { name: inventory, count: 1 }
-  - { name: notifications, count: 1 }
 configMapGenerator:
   - name: common-config
     behavior: merge
@@ -37,3 +36,7 @@ secretGenerator:
     envs: [inventory.secrets.env]
   - name: notifications-secrets
     envs: [notifications.secrets.env]
+  # named in a TriggerAuthentication, where Kustomize does not look for a name to change
+  - name: keda-rabbitmq
+    envs: [keda-rabbitmq.secrets.env]
+    options: { disableNameSuffixHash: true }

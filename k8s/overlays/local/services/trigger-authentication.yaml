@@ -1,0 +1,9 @@
+# How KEDA reaches the broker of this environment to count a queue (docs/adr/0036). The
+# ScaledObjects of `base` name it, as their Deployments name `<service>-secrets`.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: rabbitmq
+spec:
+  secretTargetRef:
+    - { parameter: host, name: keda-rabbitmq, key: host }
