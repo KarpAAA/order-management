@@ -21,6 +21,8 @@ import { addressOf } from './addons.mjs';
 import { attemptKubectl, kubectl, NAMESPACE, readKubectl, run } from './shell.mjs';
 
 const { values } = parseArgs({
+  // pnpm 10 hands the `--` of `pnpm <script> -- --rate 40` on: past it every word is positional
+  args: process.argv.slice(2).filter((arg) => arg !== '--'),
   options: {
     target: { type: 'string', default: 'postgres' },
     force: { type: 'boolean', default: false },

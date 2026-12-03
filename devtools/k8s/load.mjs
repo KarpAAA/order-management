@@ -19,6 +19,8 @@ import { addressOf } from './addons.mjs';
 import { attemptKubectl, CONTEXT, KUBECTL, NAMESPACE, readKubectl } from './shell.mjs';
 
 const { values } = parseArgs({
+  // pnpm 10 hands the `--` of `pnpm <script> -- --rate 40` on: past it every word is positional
+  args: process.argv.slice(2).filter((arg) => arg !== '--'),
   options: {
     url: { type: 'string' },
     rate: { type: 'string', default: '40' },
