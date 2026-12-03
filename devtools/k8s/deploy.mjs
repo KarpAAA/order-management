@@ -85,6 +85,40 @@ async function migrate(release) {
   }
 }
 
+/** The Deployments whose copies an autoscaler counts: what an HPA or a ScaledObject names. */
+function autoscaled(release) {
+  const objects = parseAllDocuments(read(KUBECTL, ['kustomize', release])).map((d) => d.toJS());
+  return objects
+    .filter(({ kind }) => kind === 'HorizontalPodAutoscaler' || kind === 'ScaledObject')
+    .map(({ spec }) => spec.scaleTargetRef.name);
+}
+
+const LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration';
+
+/**
+ * Leaves the copies of a Deployment to its autoscaler (docs/adr/0036). `apply` deletes a field it
+ * applied before and no longer finds: the first deploy without `replicas` would set it to the
+ * default, one copy, under load. Taken out of what apply remembers, the field is nobody's but the
+ * autoscaler's. Nothing to do for a Deployment that is not there yet or was handed over before.
+ */
+function handOver(names) {
+  for (const name of names) {
+    const { status, stdout } = attemptKubectl(
+      inNamespace(
+        ...['get', `deployment/${name}`, '--output'],
+        `jsonpath={.metadata.annotations.${LAST_APPLIED.replaceAll('.', '\\.')}}`,
+      ),
+    );
+    if (status !== 0 || !stdout) continue;
+    const last = JSON.parse(stdout);
+    if (last.spec?.replicas === undefined) continue;
+    delete last.spec.replicas;
+    const annotation = `${LAST_APPLIED}=${JSON.stringify(last)}`;
+    kubectl(inNamespace('annotate', `deployment/${name}`, '--overwrite', annotation));
+    console.log(`deployment/${name}: its copies are the autoscaler's`);
+  }
+}
+
 function tellAndExit(jobs) {
   for (const { metadata } of jobs) {
     console.error(`\n== ${metadata.name} did not complete`);
@@ -106,6 +140,7 @@ async function deploy() {
   console.log('\n== migrations');
   await migrate(release.migrations);
   console.log('\n== processes');
+  handOver(autoscaled(release.services));
   kubectl(['apply', '--kustomize', release.services]);
   for (const name of DEPLOYMENTS) {
     kubectl(inNamespace('rollout', 'status', `deployment/${name}`));
