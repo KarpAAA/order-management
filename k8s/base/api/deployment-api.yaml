@@ -25,5 +25,7 @@ spec:
             - { name: http, containerPort: 3000 }
             - { name: metrics, containerPort: 9464 }
           resources:
-            requests: { cpu: 100m, memory: 192Mi }
+            # the CPU of a copy that answers 20–30 requests a second: 210–275m at 20 were
+            # measured. The autoscaler counts in shares of it (autoscaler.yaml)
+            requests: { cpu: 500m, memory: 192Mi }
             limits: { memory: 384Mi }

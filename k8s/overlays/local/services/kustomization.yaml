@@ -10,8 +10,9 @@ images:
   - { name: oms-payments, newName: localhost:5001/oms-payments }
   - { name: oms-inventory, newName: localhost:5001/oms-inventory }
   - { name: oms-notifications, newName: localhost:5001/oms-notifications }
+# Only the processes no autoscaler counts: a number here would be set back at every deploy, under
+# whatever load there is (k8s:check, docs/adr/0036).
 replicas:
-  - { name: api, count: 2 }
   - { name: payments, count: 2 }
   - { name: worker, count: 1 }
   - { name: inventory, count: 1 }

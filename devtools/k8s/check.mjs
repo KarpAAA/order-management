@@ -137,6 +137,31 @@ for (const { kind, metadata, spec } of objects) {
   }
 }
 
+for (const { kind, metadata, spec } of objects) {
+  if (kind !== 'HorizontalPodAutoscaler' && kind !== 'ScaledObject') continue;
+  const at = `${kind} ${metadata.name}`;
+  const target = byName('Deployment', spec.scaleTargetRef.name);
+  if (!target) {
+    problems.push(`${at}: there is no Deployment ${spec.scaleTargetRef.name}`);
+    continue;
+  }
+  // apply sets a number of the manifest back at every deploy, under whatever load there is
+  expect(target.spec.replicas === undefined, `${at}: its Deployment has copies in the manifest`);
+  if (kind === 'HorizontalPodAutoscaler') {
+    const shares = spec.metrics.filter(({ resource }) => resource?.target.type === 'Utilization');
+    const requests = (name) =>
+      target.spec.template.spec.containers.every(({ resources }) => resources?.requests?.[name]);
+    for (const { resource } of shares) {
+      expect(requests(resource.name), `${at}: a share of a ${resource.name} request not made`);
+    }
+    continue;
+  }
+  // the consumers and the relay of an outbox live in the process: no copy is no work at all
+  expect(spec.minReplicaCount >= 1, `${at}: may scale to no copy`);
+  // a long queue may be a provider that is down: more copies would only call it more
+  expect(spec.maxReplicaCount > 0, `${at}: has no limit of copies`);
+}
+
 /** The names something in the namespace answers to: ours, and the ones the operators make. */
 const hosts = new Set(
   objects.flatMap(({ kind, metadata: { name } }) => {
