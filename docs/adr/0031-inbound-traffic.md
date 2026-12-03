@@ -52,7 +52,8 @@ out by it either. Something that reads HTTP has to stand in front.
   before `TRUST_PROXY_HOPS`, and after it with `192.168.32.8`: the load balancer. Not the
   forged one, and not the real one either: the load balancer opens a connection of its own.
 - With the controller of Envoy Gateway scaled to nothing, 400 requests of 400 were answered:
-  it configures the proxies and carries no traffic.
+  it configures the proxies and carries no traffic. While no pod changes: with a node gone the
+  proxies kept the address of a pod that was gone (ADR 0037), and it has two copies since.
 - Ten orders through the Gateway: ten `PAID`.
 - The machine gives about 60 requests a second with a p95 under 100 ms; at 100 the requests
   queue up (p50 1.3 s). `k8s:load` sends 40.

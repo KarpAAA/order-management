@@ -115,7 +115,7 @@ received NaN`. The api does: its own `API_PORT` covers the one of Kubernetes.
   copies now: each finds out by itself that the provider is down.
 - **`kubectl port-forward` is the only way in**, and it holds one pod. (Closed: ADR 0031.)
 - **The copies of one process may be on one node**: the scheduler spreads them by its own
-  default only (5.7).
+  default only (5.7). (Closed: ADR 0037.)
 - The images that migrate are the `build` stages, 2.5 GB each: a stage with the Prisma CLI
   alone would be much smaller.
 

@@ -107,7 +107,8 @@ What was found, and what was changed for it:
 
 - ~~A burst of writes blocks the pool of the api against itself~~: 40 `POST /orders` at once were
   30 × 201 and 10 × 503. Decided and done in ADR 0035; the node runs above are after it.
-- **With a node, Envoy answers 503 for a minute after the database is back.** In the last node
+- ~~**With a node, Envoy answers 503 for a minute after the database is back.**~~ Closed by ADR
+  0037: a connection of 1 s, the passive health check and a retry on `connect-failure`. In the last node
   run the api answered no 503 of its own from 83 s on, and Envoy did until 148 s, with one of the
   two pods of the api on that node. Not looked into: where the request went, connect failure or
   no healthy upstream. To look at with 5.7 (placement): a retry on `connect-failure` only, which
