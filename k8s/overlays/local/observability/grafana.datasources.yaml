@@ -1,0 +1,41 @@
+# The three stores and the ways between them (docs/adr/0026, 0027). The names, the uids and the
+# links are the ones of the image `grafana/otel-lgtm`, which the compose stack uses: a dashboard
+# finds the same sources in both.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      # `scrape_interval` of prometheus.config.yaml: $__rate_interval is four of it
+      timeInterval: 15s
+      # from a point of a graph to the trace of that request
+      exemplarTraceIdDestinations:
+        - { name: trace_id, datasourceUid: tempo, urlDisplayLabel: 'Trace: $${__value.raw}' }
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    url: http://tempo:3200
+    jsonData:
+      # from a span to its lines
+      tracesToLogsV2:
+        datasourceUid: loki
+        customQuery: true
+        query: '{$${__tags}} | trace_id = "$${__trace.traceId}"'
+        tags:
+          - { key: service.name, value: service_name }
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://loki:3100
+    jsonData:
+      # from a line to its trace
+      derivedFields:
+        - name: trace_id
+          matcherType: label
+          matcherRegex: trace_id
+          url: '$${__value.raw}'
+          datasourceUid: tempo
+          urlDisplayLabel: 'Trace: $${__value.raw}'

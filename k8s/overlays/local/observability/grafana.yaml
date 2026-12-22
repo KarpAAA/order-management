@@ -1,0 +1,92 @@
+# Grafana (docs/adr/0038). All it shows is in files: the sources beside this one, the dashboards and
+# the alert in devtools/observability, the same ones compose mounts. So it has no disk: what is
+# made in the UI is gone with the pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: observability
+spec:
+  selector: { app.kubernetes.io/name: grafana }
+  ports:
+    - { name: http, port: 3000, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: observability
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: grafana }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: grafana }
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: grafana
+          image: grafana/grafana:13.4.0
+          env:
+            # as in compose: whoever reaches it is an administrator, and nothing outside does
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: 'true' }
+            - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Admin }
+            # where `pnpm k8s:grafana` opens it, for the links of a mail
+            - { name: GF_SERVER_ROOT_URL, value: 'http://localhost:3001' }
+            # the alert is a mail; Mailpit of compose takes it (platform/external.yaml)
+            - { name: GF_SMTP_ENABLED, value: 'true' }
+            - { name: GF_SMTP_HOST, value: 'mailpit.oms:1025' }
+            - { name: GF_SMTP_FROM_ADDRESS, value: grafana@oms.example }
+            - { name: GF_SMTP_STARTTLS_POLICY, value: NoStartTLS }
+            # nothing is fetched at a start, and nothing is told to its maker
+            - { name: GF_PLUGINS_PREINSTALL_DISABLED, value: 'true' }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: 'false' }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: 'false' }
+            - { name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: 'false' }
+          ports:
+            - { name: http, containerPort: 3000 }
+          startupProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/grafana }
+            - { name: tmp, mountPath: /tmp }
+            - {
+                name: datasources,
+                mountPath: /etc/grafana/provisioning/datasources,
+                readOnly: true,
+              }
+            - { name: provider, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true }
+            - { name: alerting, mountPath: /etc/grafana/provisioning/alerting, readOnly: true }
+            # the path the provider file names: it is one file for compose and for here
+            - { name: dashboards, mountPath: /otel-lgtm/oms-dashboards, readOnly: true }
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: datasources
+          configMap: { name: grafana-datasources }
+        - name: provider
+          configMap: { name: grafana-dashboard-provider }
+        - name: alerting
+          configMap: { name: grafana-alerting }
+        - name: dashboards
+          configMap: { name: grafana-dashboards }

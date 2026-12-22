@@ -1,0 +1,18 @@
+# The dashboards, the alert and the rules as ConfigMaps for the cluster (docs/adr/0038). They are
+# here because Kustomize reads no file outside the folder of its kustomization, and these files
+# are the ones docker-compose.yml mounts: one copy for both.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+configMapGenerator:
+  - name: grafana-dashboards
+    files:
+      - grafana/dashboards/oms-system.json
+      - grafana/dashboards/oms-slo.json
+      - grafana/dashboards/oms-kubernetes.json
+  - name: grafana-dashboard-provider
+    files: [grafana/oms-dashboards.yaml]
+  - name: grafana-alerting
+    files: [grafana/oms-alerting.yaml]
+  - name: prometheus-rules
+    files: [rules/slo.yaml]

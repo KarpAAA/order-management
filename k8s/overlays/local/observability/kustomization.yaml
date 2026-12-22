@@ -1,0 +1,39 @@
+# The observability stack of the local cluster (docs/adr/0038): the Collector, a store for each
+# signal, the agent of the logs, and Grafana. In the overlay: elsewhere a store may be one somebody
+# else runs. Compose has the same in one container, `lgtm`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs: { app.kubernetes.io/part-of: oms-observability }
+    includeTemplates: true
+resources:
+  - namespace.yaml
+  - otel-collector.yaml
+  - tempo.yaml
+  - loki.yaml
+  - alloy.yaml
+  - prometheus.yaml
+  - kube-state-metrics.yaml
+  - grafana.yaml
+  # the dashboards, the alert and the rules: the files compose mounts
+  - ../../../../devtools/observability
+configMapGenerator:
+  # the hash of the content is in the name: a changed file is a new version of what reads it
+  - name: otel-collector-config
+    namespace: observability
+    files: [config.yaml=otel-collector.config.yaml]
+  - name: tempo-config
+    namespace: observability
+    files: [tempo.yaml=tempo.config.yaml]
+  - name: loki-config
+    namespace: observability
+    files: [loki.yaml=loki.config.yaml]
+  - name: alloy-config
+    namespace: observability
+    files: [config.alloy=alloy.config.alloy]
+  - name: prometheus-config
+    namespace: observability
+    files: [prometheus.yaml=prometheus.config.yaml]
+  - name: grafana-datasources
+    namespace: observability
+    files: [datasources.yaml=grafana.datasources.yaml]
