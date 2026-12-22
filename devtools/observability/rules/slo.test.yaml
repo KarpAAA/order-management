@@ -1,4 +1,4 @@
-# What the SLIs say for six kinds of traffic (SLO-001…006, docs/adr/0028). A value that is
+# What the SLIs say for seven kinds of traffic (SLO-001…007, docs/adr/0028). A value that is
 # the result of a division is compared within a millionth (`< bool 1e-6` → 1): floats.
 # `pnpm test:rules` runs promtool on this file.
 rule_files:
@@ -108,6 +108,32 @@ tests:
       # 90 % within 0.1 s, the rest within 0.25 s: the 95th percentile is halfway between
       - expr: abs(sli:place_latency:p95_5m - 0.175) < bool 1e-6
         eval_time: 10m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+
+  # SLO-007: a pod is replaced in the cluster (docs/adr/0038). The worker with the counter is gone,
+  # and its successor begins at 0 under another `pod`: nothing is counted twice, and the drop is
+  # not a failure. The failures of the old one still count while they are in the window.
+  - interval: 15s
+    input_series:
+      - series: 'orders_paid_total{process="worker", pod="worker-a", node="oms-worker"}'
+        values: '0+99x20 stale'
+      - series: 'orders_payment_failed_total{process="worker", cause="timeout", pod="worker-a", node="oms-worker"}'
+        values: '0+1x20 stale'
+      - series: 'orders_paid_total{process="worker", pod="worker-b", node="oms-worker2"}'
+        values: '_x20 0+99x40'
+      - series: 'orders_payment_failed_total{process="worker", cause="timeout", pod="worker-b", node="oms-worker2"}'
+        values: '_x20 0+1x40'
+    promql_expr_test:
+      # in the middle of the change
+      - expr: abs(sli:place_success:ratio_rate5m - 0.99) < bool 1e-6
+        eval_time: 7m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: abs(slo:place_success:error_budget_remaining) < bool 1e-6
+        eval_time: 12m
         exp_samples:
           - labels: '{}'
             value: 1
