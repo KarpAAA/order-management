@@ -1,0 +1,24 @@
+# How many copies of the api there are (docs/adr/0036): as many as keep each at 70 % of the CPU it
+# requests. The work of the api is computing, so its CPU is the measure of it; a process that waits
+# (on the database, on a provider) is not measured by it, and is not scaled by it.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+  # two: one copy of the only door in is a node away from none
+  minReplicas: 2
+  # what is behind it does not grow: 20 connections of PgBouncer to the primary, and the memory of
+  # one machine. A copy more is ten clients more of PgBouncer, and 384 MB it may take
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        # of `requests.cpu` of its container: that number is the measure here, not only a place
+        # on a node. The rest is room for the half minute a new copy takes to be there
+        target: { type: Utilization, averageUtilization: 70 }

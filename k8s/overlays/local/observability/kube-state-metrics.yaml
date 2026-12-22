@@ -1,0 +1,70 @@
+# The state of the objects of the cluster as metrics (docs/adr/0038): how many copies there should
+# be and are, what was restarted, what a container may take. It is told which kinds and which
+# metrics: everything it knows would be more series than everything we count.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kube-state-metrics
+  namespace: observability
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: oms-kube-state-metrics
+rules:
+  - { apiGroups: [''], resources: [pods, nodes], verbs: [list, watch] }
+  - { apiGroups: [apps], resources: [deployments, statefulsets], verbs: [list, watch] }
+  - { apiGroups: [autoscaling], resources: [horizontalpodautoscalers], verbs: [list, watch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: oms-kube-state-metrics
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: oms-kube-state-metrics }
+subjects:
+  - { kind: ServiceAccount, name: kube-state-metrics, namespace: observability }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kube-state-metrics
+  namespace: observability
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: kube-state-metrics }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: kube-state-metrics }
+    spec:
+      enableServiceLinks: false
+      serviceAccountName: kube-state-metrics
+      # reads the objects from the API server
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: kube-state-metrics
+          # its matrix names the Kubernetes version of devtools/k8s/kind.yaml
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0
+          args:
+            - --resources=deployments,horizontalpodautoscalers,nodes,pods,statefulsets
+            - --namespaces=oms,observability,envoy-gateway-system
+            - --metric-allowlist=^kube_deployment_(spec_replicas|status_replicas_available)$,^kube_statefulset_(replicas|status_replicas_ready)$,^kube_horizontalpodautoscaler_(spec_max_replicas|spec_min_replicas|status_current_replicas|status_desired_replicas)$,^kube_node_status_condition$,^kube_pod_(info|status_phase|status_ready)$,^kube_pod_container_(resource_limits|resource_requests|status_restarts_total|status_last_terminated_reason)$
+          ports:
+            - { name: metrics, containerPort: 8080 }
+            - { name: telemetry, containerPort: 8081 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: telemetry }
+          livenessProbe:
+            httpGet: { path: /livez, port: metrics }
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

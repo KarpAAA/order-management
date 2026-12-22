@@ -1,0 +1,23 @@
+# A Job and not an init container: once per deploy, not once per copy, and no pod of the
+# service ever holds the owner of the tables.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-notifications
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: app
+          # the `build` stage of the Dockerfile: the Prisma CLI is a dev dependency
+          image: oms-notifications-build
+          workingDir: /repo/services/notifications
+          # the CLI itself: pnpm would write to the home of the user, and the root is read-only
+          args: [node_modules/.bin/prisma, migrate, deploy]
+          envFrom:
+            - secretRef: { name: notifications-owner }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 512Mi }

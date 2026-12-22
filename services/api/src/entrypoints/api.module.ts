@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { DatabaseCheck } from '@infra/health/database.check';
+import { HealthModule } from '@infra/health/health.module';
 import { ProcessNameModule } from '@infra/logger/logger.module';
 import { SharedModule } from '@infra/shared.module';
 
@@ -12,6 +14,7 @@ import { OrdersHttpModule } from '@modules/orders';
   imports: [
     ProcessNameModule.is('api'),
     SharedModule,
+    HealthModule.requiring(DatabaseCheck),
     IdentityHttpModule,
     CatalogHttpModule,
     OrdersHttpModule,

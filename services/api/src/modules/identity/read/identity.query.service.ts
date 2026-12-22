@@ -146,11 +146,12 @@ export class IdentityQueryService {
   }
 
   /**
-   * Where a user is written to. The primary, like `me`: it is read inside the transaction
-   * of a write (the event of an order), and a user is no tenant row.
+   * Where a user is written to. Read inside the transaction of a write (the event of an
+   * order), so in that transaction: a user is no tenant row, and a second connection would
+   * wait for the first (docs/adr/0035).
    */
   async getUserContact(userId: string): Promise<{ userId: string; email: string }> {
-    const user = await this.unscoped.user.findUnique({
+    const user = await this.db.user.findUnique({
       where: { id: userId },
       select: { id: true, email: true },
     });

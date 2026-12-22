@@ -6,6 +6,19 @@ export const envSchema = z.object({
   // no default: a deploy that forgets it must not boot as development (ops/config-env.md §1)
   NODE_ENV: z.enum(['development', 'test', 'production']),
 
+  /**
+   * How long the process waits for the work it has begun when it is told to stop. With the
+   * pause before the signal it stays below the grace period of the platform
+   * (docs/adr/0032): a SIGKILL would come first.
+   */
+  SHUTDOWN_DRAIN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(600_000).default(30_000),
+
+  /**
+   * The port of the probes, the only HTTP of the service (docs/adr/0032). The default is this
+   * service's own: under `pnpm dev` every process shares one host.
+   */
+  HEALTH_PORT: z.coerce.number().int().min(0).max(65_535).default(3101),
+
   /** The lowest level that is written (ops/logging.md §2). */
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   /** Lines for a human (pino-pretty) instead of JSON: a terminal in development, never a deploy. */

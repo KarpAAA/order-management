@@ -1360,3 +1360,288 @@ fact of a store is collected at the scrape, by one process, and shows no value w
 fails. §2: for work that ends asynchronously the first alert is on the outcome counters
 (`good / (good + bad)`), as a recording rule with a rule test; the list of six is for what
 is answered in the request.
+
+## 29. The manifests of a cluster
+
+Step 5.2 · 2026-12-01 · Status: open
+
+**Conventions say:** `ops/process-model.md` ends at the image and the entrypoint; a migration is
+a separate step (`data/migrations.md` §2). Nothing about how a process is described for an
+orchestrator, where its settings and secrets come from, or what checks that.
+
+**What we did:** Kustomize (`k8s/`): a base with a Deployment per process, a component with
+what every pod has, migrations as Jobs apart from it, one overlay per environment that is
+really applied. Settings as generated ConfigMaps (the hash in the name), secrets from files
+outside git with their examples in git. A script without a cluster (`pnpm k8s:check`) holds
+the manifests to rules: the owner of the tables only in a Job, requests and a memory limit
+and no CPU limit, `enableServiceLinks: false`, every key known to `env.schema.ts`.
+
+**Why:** the rules the conventions have (the image is non-root, the service never gets the
+owner, a setting is validated at boot) are easy to break one file further, in a manifest, and
+nothing looks there. Two of them broke silently by default: a Service called like a setting's
+prefix overwrites the setting (`API_PORT`), and a misspelt key of a ConfigMap is ignored.
+
+**Assessment:** good, and general for a Nest service on Kubernetes. The check is a hundred
+lines and found by mutation every rule it holds. The cost: a script that knows the layout of
+`env.schema.ts`.
+
+**Example:**
+
+```js
+// devtools/k8s/check.mjs
+const known = settingsOf(service); // the keys of env.schema.ts
+for (const key of keys) expect(known.has(key), `${at}: ${key} is not in env.schema.ts`);
+```
+
+**Proposed change:** a file `ops/kubernetes.md` (decision `deploy: kubernetes`): a Deployment
+per entrypoint, a Service only for a process that is called, migrations as Jobs with a Secret
+of their own, generated ConfigMaps, no CPU limit, `enableServiceLinks: false`, a tag is never
+reused, and a check of the rendered manifests in CI.
+
+## 30. What `ready` checks is what the process cannot work without
+
+Step 5.3 · 2026-12-01 · Status: open
+
+**Conventions say:** `ops/health.md` §1: `ready` checks the database and Redis, and with
+`broker: rabbitmq` the broker.
+
+**What we did:** the entrypoint module lists the checks of its process. The api: Postgres. The
+worker: Postgres, Redis, the broker with its consumers. And the api opens no connection to the
+broker at all.
+
+**Why:** Redis is a cache in the api and the broker is behind the outbox: it works without both.
+They are shared by all replicas, so a check of them takes every replica out at once, and a part
+that is missing becomes an API that is gone. (Envoy happens to soften that: with less than half
+of its endpoints healthy it asks them all.)
+
+**Assessment:** good, and general wherever the outbox is.
+
+**Example:** `HealthModule.requiring(DatabaseCheck)` in `api.module.ts`,
+`HealthModule.requiring(DatabaseCheck, RedisCheck, BrokerCheck)` in `worker.module.ts`.
+
+**Proposed change:** §1: `ready` checks what the process cannot answer without, listed in its
+entrypoint module; a dependency with a fallback is not checked. With `outbox: yes` the api process
+does not import the broker module. The broker check (connected, every subscription started) is
+verified now.
+
+## 31. The end of a process
+
+Step 5.3 · 2026-12-01 · Status: open
+
+**Conventions say:** `ops/health.md` §2: `app.enableShutdownHooks()`, drain, then disconnect, a
+drain timeout below the grace period. `ops/tracing.md`: nothing about when the SDK shuts down.
+`services/broker.md` §5: the registrar closes the connection after the running handlers end.
+
+**What we did:** `runProcess` in place of `enableShutdownHooks()`; a phase for each half
+(`onModuleDestroy`: stop the entries and wait; `onApplicationShutdown`: close the resources);
+`Connection: close` while draining; the SDK last, through a global symbol; consumers cancelled by
+their tags; the BullMQ workers closed in the first phase; `preStop` for a process with clients.
+
+**Why:** each of these was wrong with the hooks alone. Nest sends the signal to itself and PID 1
+ignores it. It has no drain timeout to set. Prisma closes in `onModuleDestroy` by every example,
+two phases before the HTTP server and the queues, and then opens connections again in silence.
+`close()` of `@golevelup/nestjs-rabbitmq` 9.1 does not cancel the consumers. `server.close()`
+does not end a connection in use. The SDK that listens to SIGTERM traces no drain.
+
+**Assessment:** good and general, a hundred lines a service. Measured: 68–76 errors per rolling
+update before, 0 in six.
+
+**Example:**
+
+```ts
+export function start(module: Type, { port, setup }: ProcessOptions): void {
+  void runProcess(async () => {
+    const app = await NestFactory.create<NestExpressApplication>(module, { bufferLogs: true });
+    …
+    return { app, state: app.get(ShutdownState), log, drainTimeoutMs };
+  });
+}
+```
+
+**Proposed change:** §2 with the order and the phases, the sum
+`preStop + drain + telemetry < grace`, and a template of `runProcess`; `process-model.md` §3 calls it
+in `start()`; `tracing.md`: the preload handles no signal; `broker.md` §5: cancel by tag, then wait;
+`queues.md`: workers close in `onModuleDestroy`. A test of the order counts the connections left in
+the database: nothing else shows it.
+
+## 32. A database that is away is a 503
+
+Step 5.5 · 2026-12-01 · Status: open
+
+**Conventions say:** `http/error-handling.md` §1: an adapter throws `InfrastructureError` with
+`retryable` from the signal of the vendor; anything else is a 500. The ORM has no adapter, so a
+lost connection is a 500.
+
+**What we did:** a port `ERROR_TRANSLATOR` in `shared/errors/`, which the global filter asks before
+it maps. Its implementation in `infrastructure/database/` turns the errors of a lost connection
+into `DatabaseUnavailableError` (503, `Retry-After`).
+
+**Why:** a failover is seconds in which every request fails, and 500 tells a client not to come
+back. Not an interceptor: guards read the database before any interceptor runs. Not in the
+filter: `common/` imports no ORM. No retry in the process: the commit may have gone through, and
+only the client has the `Idempotency-Key`.
+
+**Assessment:** good and general. The list of shapes has to be measured, not guessed: an error
+under load arrives as a code of Prisma, as a code of Postgres inside it, as a code of PgBouncer
+(`08P01`) or as a plain `Error` of `pg` with a message only.
+
+**Example:** `isDatabaseUnavailable()` in `database-unavailable.ts` and its spec.
+
+**Proposed change:** §1 one more row (the database: 503), §2 the port in the filter, and the list
+of shapes in `data/orm/prisma.md`.
+
+## 33. A read of another module inside a transaction that opened above the use case
+
+Step 5.5 · 2026-12-02 · Status: open
+
+**Conventions say:** `application/write-service.md`: a decision on another module's data goes
+through its facade, called before the transaction opens. `data/db-general.md` §8: two handles,
+`read` for query services, outside any transaction.
+
+**What we did:** the `read` handle forwards to the transaction of the current scope when one is
+open (`ReadSource.transaction()`), and the facade read that has to be in a transaction (the address
+of the recipient of an event) uses the `read` handle, not the root client.
+
+**Why:** two transactions open above the use case: the one of the `Idempotency-Key` (§17) and the
+one of `inbox.once()` (§10). A facade read in them took a second connection of the same pool while
+the transaction held the first. A burst of writes filled the pool with transactions waiting for
+their own reads: 10 × 503 of 40 `POST /orders`, with a healthy database (ADR 0034, 0035). A pool of
+its own for the reads moves the wait into PgBouncer, whose server connections are taken by the
+same transactions.
+
+**Assessment:** good. One connection per unit of work is a rule that holds on every level under
+the process. It costs the reads the length of the transaction, which they were inside already.
+
+**Example:**
+
+```ts
+const choose = (): object =>
+  source.transaction() ?? (replica && source.fromReplica() ? replica : primary);
+```
+
+`test/database/one-connection.e2e-spec.ts`: a pool of one, five orders created, placed and paid
+at once.
+
+**Proposed change:** `data/db-general.md` §8: "a unit of work holds one connection; the `read`
+handle inside a transaction is that transaction", with the test of a pool of one.
+`write-service.md`: "before the transaction opens" where the use case opens it; inside one opened
+above it, through the `read` handle.
+
+## 34. A pool waits without a limit for a machine that is gone
+
+Step 5.5 · 2026-12-02 · Status: open
+
+**Conventions say:** `data/orm/prisma.md`: the pool is the adapter's, its size explicit and from
+config. Nothing about how long it waits.
+
+**What we did:** every `pg` pool of the four services is built with `connectionTimeoutMillis`
+(3 s) and a limit of silence: a connection whose statement got no byte back for 15 s is ended
+(`pool.limits.ts`, ERR-003). ioredis gives up a connection after 1 s, not 10 (CCH-007).
+
+**Why:** `pg` waits without a limit, for a connection and for an answer. A node of the cluster
+that lost its power sends nothing, not even a reset, so TCP goes on sending for a quarter of an
+hour: each statement under way holds its place of the pool that long. With the last place gone
+the process answers nothing beside a database that is well again. Measured in the cluster: a
+killed node was 15 348 errors over 425 s without the limit, 1939 over 119 s with it (ADR 0034).
+
+**Assessment:** good and general: every project with a database on a network has it. The cost is
+that a statement above 15 s is cut, so long work is done in batches, which the conventions ask
+for anyway.
+
+**Example:**
+
+```ts
+super({ connectionTimeoutMillis: CONNECT_TIMEOUT_MS, ...config });
+// …
+stream.setTimeout(silenceMs, onSilence); // ended only when a statement is under way
+```
+
+**Proposed change:** `data/orm/prisma.md`: a connect timeout and a limit of silence on every pool,
+with the reason, and the test of a connection cut by a proxy (`pool-limits.int-spec.ts`).
+`data/cache.md`: the connect timeout of the Redis client.
+
+## 35. The number and the place of the copies of a process
+
+Step 5.6, 5.7 · 2026-12-03 · Status: open
+
+**Conventions say:** `ops/process-model.md` ends at the image and the entrypoints: how many
+copies of a process run, where, and who changes the number, is not said.
+
+**What we did:**
+
+- the api is scaled by a HorizontalPodAutoscaler on its CPU, a share of a request that was
+  measured (`k8s:load` and `kubectl top`), two to four;
+- a process that waits on something outside (payments, notifications) is scaled by KEDA on the
+  length of its queue, counted with the messages it holds, one copy per its prefetch, never to
+  none, with a low ceiling;
+- a process with a lock of one (the relay of the outbox) or a hot row is not scaled;
+- the number of a scaled Deployment is not in a manifest, and the deploy takes it out of what
+  `apply` remembers;
+- every Deployment is spread over the nodes (`maxSkew: 1`, by name and version), leaves a node
+  that is gone after 30 s;
+- a process of two copies or more has a PodDisruptionBudget;
+- the proxy in front retries only a request that never reached a copy (ADR 0036, 0037).
+
+**Why:** without a rule the copies of one process stood on one node, an `apply` set an
+autoscaled number back at every deploy, and the CPU of a process that waits on a provider said
+nothing of its work. A queue that grows because the provider is down would have called for more
+copies to knock on it.
+
+**Assessment:** good and general for every project with `deploy: kubernetes`. The numbers (70 %,
+ten messages, 30 s) are this machine's and are measured again elsewhere.
+
+**Example:**
+
+```yaml
+# k8s/base/payments/autoscaler.yaml
+spec:
+  minReplicaCount: 2 # never none: the relay of its outbox runs in the same process
+  maxReplicaCount: 3 # a queue that grows may be a provider that is down
+  triggers:
+    - type: rabbitmq
+      metadata: { protocol: http, queueName: payments.commands, mode: QueueLength, value: '10' }
+```
+
+**Proposed change:** `ops/process-model.md` (or a new `ops/kubernetes.md` under
+`[deploy: kubernetes]`): what is scaled and on what (CPU for a process that computes, its queue for
+one that waits, nothing for one with a lock of one), never to none for a process whose readiness
+is its consumer, a ceiling for what waits on a provider, no number in the manifest of what an
+autoscaler counts, the spread and the tolerations of every Deployment, a budget from two copies,
+and a retry of the proxy on the failure of a connection only.
+
+## 36. A signal says which copy it is from
+
+Step 5.8 · 2026-12-22 · Status: open
+
+**Conventions say:** `ops/logging.md`, `ops/metrics.md` and `ops/tracing.md` name the service and
+the process of a signal. Which copy it came from, on which node, and who finds a copy that has just
+started, is not said.
+
+**What we did:** a process with several copies has `pod` and `node` on all three signals, and no
+service has code for it (ADR 0038):
+
+- metrics: Prometheus finds every pod by a port called `metrics`; `pod` and `node` are labels;
+- logs: the agent of the node adds them as structured metadata, never as labels;
+- traces: attributes of the resource, from the Downward API through `OTEL_RESOURCE_ATTRIBUTES`;
+- a shared dashboard groups by them and never selects on them: under `pnpm dev` they are not there;
+- every store of signals says how long it keeps, and has a limit of its size or of its rate.
+
+**Why:** with two copies "the api is slow" is half a sentence. A list of targets is wrong after the
+first rollout, and `pod` as a label of Loki is a new stream at every rollout.
+
+**Assessment:** good and general for every project with `deploy: kubernetes`.
+
+**Example:**
+
+```yaml
+env:
+  - name: POD_NAME
+    valueFrom: { fieldRef: { fieldPath: metadata.name } }
+  - name: NODE_NAME
+    valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: k8s.pod.name=$(POD_NAME),k8s.node.name=$(NODE_NAME)
+```
+
+**Proposed change:** the same `ops/kubernetes.md` as in §35: the port `metrics`, the two names on
+each signal and where each of them lives, and an end for whatever is kept.

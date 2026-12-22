@@ -15,8 +15,8 @@ const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 /**
  * Decides where the reads of a request go, by the kind of request and not by the query
  * (docs/adr/0009-read-replica-routing.md):
- *  - GET: the replica, unless the caller wrote a moment ago and the replica has not replayed
- *    it yet. What is read is shown to someone, and may lag.
+ *  - GET: the replica, if it has replayed the last write of the caller. What is read is shown
+ *    to someone, and may lag.
  *  - anything else: the primary, since what it reads ends up in a write. After the handler,
  *    and before the response leaves, the caller is marked as a writer — on an error too: a
  *    request that failed after its commit still wrote.
@@ -37,7 +37,8 @@ export class ReadRoutingInterceptor implements NestInterceptor {
     if (!userId) return next.handle();
 
     if (SAFE_METHODS.has(request.method)) {
-      if (await this.readYourWrites.replicaIsCurrentFor(userId)) this.source.allowReplica();
+      const read = await this.readYourWrites.replicaReadOf(userId);
+      if (read) this.source.allowReplica(read);
       return next.handle();
     }
 

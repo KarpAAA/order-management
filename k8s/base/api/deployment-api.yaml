@@ -1,0 +1,33 @@
+# The HTTP process. Its image is also the one of the worker; the command of the image is this one.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+    spec:
+      containers:
+        - name: app
+          image: oms-api
+          env:
+            - { name: API_PORT, value: '3000' }
+          envFrom:
+            - configMapRef: { name: common-config }
+            - configMapRef: { name: api-config }
+            - secretRef: { name: api-secrets }
+          ports:
+            - { name: http, containerPort: 3000 }
+            - { name: metrics, containerPort: 9464 }
+          resources:
+            # the CPU of a copy that answers 20–30 requests a second: 210–275m at 20 were
+            # measured. The autoscaler counts in shares of it (autoscaler.yaml)
+            requests: { cpu: 500m, memory: 192Mi }
+            # a login hashes with argon2id, 64 MiB a hash, in the four threads of libuv: about
+            # 200 MiB and four at once is 456. At 384 four logins at once killed the copy
+            limits: { memory: 512Mi }

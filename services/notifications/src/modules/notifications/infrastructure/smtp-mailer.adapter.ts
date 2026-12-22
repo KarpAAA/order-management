@@ -7,7 +7,7 @@ import { runInTraceContext, traceCarrierFrom } from '@infra/tracing/trace-contex
 
 import { MailDeliveryError, type Mailer, type OutgoingMail } from '../ports/mailer.port';
 
-import type { OnModuleDestroy } from '@nestjs/common';
+import type { OnApplicationShutdown } from '@nestjs/common';
 
 /** The first digit of an SMTP reply: 4 = try again later, 5 = no, and asking again will not help. */
 const PERMANENT_FAILURE = 500;
@@ -38,7 +38,7 @@ export function toMailDeliveryError(err: unknown): MailDeliveryError {
  * (docs/adr/0025). The span names the server and the reply code, never the address.
  */
 @Injectable()
-export class SmtpMailerAdapter implements Mailer, OnModuleDestroy {
+export class SmtpMailerAdapter implements Mailer, OnApplicationShutdown {
   private readonly transport: Transporter;
   private readonly from: string;
   private readonly host: string;
@@ -89,7 +89,7 @@ export class SmtpMailerAdapter implements Mailer, OnModuleDestroy {
     );
   }
 
-  onModuleDestroy(): void {
+  onApplicationShutdown(): void {
     this.transport.close();
   }
 }

@@ -2,7 +2,7 @@
 // (docs/adr/0025, ops/observability.md §3). The instrumentations replace functions of `http`,
 // `pg`, `ioredis` and `amqplib` at the moment those are required: required earlier, they stay
 // as they are and nothing is traced, with no error. So this file imports OpenTelemetry and
-// one file of ours that imports nothing else, and no entrypoint imports it.
+// two files of ours that import nothing else, and no entrypoint imports it.
 import { basename } from 'node:path';
 
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
@@ -17,6 +17,7 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { BatchLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { NodeSDK } from '@opentelemetry/sdk-node';
 
+import { isProbe } from './common/http/probes';
 import { spanContextOf, TRACE_LINK_HEADER } from './common/tracing/trace-context';
 
 /** One image, two processes: each is a service of its own in a trace. */
@@ -47,7 +48,8 @@ if (endpoint) {
         ]
       : [],
     instrumentations: [
-      new HttpInstrumentation(),
+      // a probe is nobody's request: nothing under it is traced either
+      new HttpInstrumentation({ ignoreIncomingRequestHook: (req) => isProbe(req.url) }),
       new NestInstrumentation(),
       // only inside a trace: the relay of the outbox asks the database, and BullMQ asks
       // Redis, several times a second with nobody waiting for the answer
@@ -67,6 +69,9 @@ if (endpoint) {
     ],
   });
   sdk.start();
-  // what is still in the buffer goes out before the process does
-  process.once('SIGTERM', () => void sdk.shutdown());
+  // What is still in the buffers goes out when the work has ended, which the process knows and
+  // this file does not: it leaves the function where runProcess looks for it
+  // (infrastructure/lifecycle/run-process.ts).
+  (globalThis as Record<symbol, unknown>)[Symbol.for('oms.telemetry.shutdown')] = () =>
+    sdk.shutdown();
 }

@@ -48,7 +48,7 @@ export class OutboxRelayRunner implements OnApplicationBootstrap, OnModuleDestro
     this.running = this.run();
   }
 
-  /** Waits for the pass under way: its transaction ends before the database client closes. */
+  /** Waits for the pass under way: the database client closes a phase later (docs/adr/0032). */
   async onModuleDestroy(): Promise<void> {
     this.stopped = true;
     this.wake?.();

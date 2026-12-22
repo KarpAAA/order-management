@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import type { DatabaseConfig } from '@config/configuration';
 import type { PrismaService } from '@infra/database/prisma.service';
-import type { ReplicaPrismaService } from '@infra/database/replica-prisma.service';
 import type { RedisService } from '@infra/redis/redis.service';
 import { silentLogger } from '@shared/logger/silent-logger';
 
@@ -15,11 +14,10 @@ type Answer<T> = T | Error;
 const answer = <T>(value: Answer<T>): Promise<T> =>
   value instanceof Error ? Promise.reject(value) : Promise.resolve(value);
 
-/** In-memory stand-ins for Redis and the two databases; `Error` values make a call fail. */
+/** In-memory stand-ins for Redis and the primary; `Error` values make a call fail. */
 function setup(opts: {
   marker?: Answer<string | null>;
   primaryLsn?: Answer<string>;
-  replayed?: Answer<boolean>;
   redisWrite?: Error;
 }) {
   const stored: { key: string; value: string; ttl: number }[] = [];
@@ -34,57 +32,35 @@ function setup(opts: {
   const primary = {
     $queryRaw: () => answer(opts.primaryLsn ?? '0/0').then((lsn) => [{ lsn }]),
   } as unknown as PrismaService;
-  const asked: string[] = [];
-  const replica = {
-    client: {
-      $queryRaw: (_sql: TemplateStringsArray, position: string) => {
-        asked.push(position);
-        return answer(opts.replayed ?? true).then((replayed) => [{ replayed }]);
-      },
-    },
-  } as unknown as ReplicaPrismaService;
   return {
-    readYourWrites: new ReadYourWrites(primary, replica, redis, config, silentLogger),
+    readYourWrites: new ReadYourWrites(primary, redis, config, silentLogger),
     stored,
-    asked,
   };
 }
 
-describe('ReadYourWrites.replicaIsCurrentFor (RPL-002, RPL-006)', () => {
-  it('lets a user with no marker read the replica, without asking the replica', async () => {
-    const { readYourWrites, asked } = setup({ marker: null });
+describe('ReadYourWrites.replicaReadOf (RPL-002, RPL-006)', () => {
+  it('lets a user with no marker read the replica as it is', async () => {
+    const { readYourWrites } = setup({ marker: null });
 
-    expect(await readYourWrites.replicaIsCurrentFor(USER)).toBe(true);
-    expect(asked).toEqual([]);
+    expect(await readYourWrites.replicaReadOf(USER)).toEqual({});
   });
 
-  it.each([
-    { replayed: true, current: true },
-    { replayed: false, current: false },
-  ])('asks the replica about the marked position: replayed=$replayed', async (c) => {
-    const { readYourWrites, asked } = setup({ marker: '4/F000060', replayed: c.replayed });
+  it('lets a writer read a replica that has replayed their write', async () => {
+    const { readYourWrites } = setup({ marker: '4/F000060' });
 
-    expect(await readYourWrites.replicaIsCurrentFor(USER)).toBe(c.current);
-    expect(asked).toEqual(['4/F000060']);
+    expect(await readYourWrites.replicaReadOf(USER)).toEqual({ after: '4/F000060' });
   });
 
-  it('keeps a pinned user on the primary, without asking the replica', async () => {
-    const { readYourWrites, asked } = setup({ marker: 'pinned' });
+  it('keeps a pinned user on the primary', async () => {
+    const { readYourWrites } = setup({ marker: 'pinned' });
 
-    expect(await readYourWrites.replicaIsCurrentFor(USER)).toBe(false);
-    expect(asked).toEqual([]);
+    expect(await readYourWrites.replicaReadOf(USER)).toBeUndefined();
   });
 
   it('reads the replica when Redis does not answer', async () => {
     const { readYourWrites } = setup({ marker: new Error('redis down') });
 
-    expect(await readYourWrites.replicaIsCurrentFor(USER)).toBe(true);
-  });
-
-  it('reads the primary when the replica does not answer the position check', async () => {
-    const { readYourWrites } = setup({ marker: '4/F000060', replayed: new Error('replica down') });
-
-    expect(await readYourWrites.replicaIsCurrentFor(USER)).toBe(false);
+    expect(await readYourWrites.replicaReadOf(USER)).toEqual({});
   });
 });
 

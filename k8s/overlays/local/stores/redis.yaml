@@ -1,0 +1,88 @@
+# Redis of the api: the cache, the write markers of read-your-writes and the queues of BullMQ,
+# which hold the schedules of the cron jobs. Those are registered when the worker starts, so a
+# Redis that came back empty would stop the cron jobs without an error: it has a disk.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+spec:
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - { name: redis, port: 6379, targetPort: redis }
+---
+# One copy, in a StatefulSet: it stops the old pod before it starts the new one, and a Deployment
+# would have two processes write one file.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # `redis` of the image
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: redis
+          image: redis:7.4.12-alpine
+          args:
+            - redis-server
+            # every command, on disk at most a second later
+            - --appendonly
+            - 'yes'
+            # half of the limit: while the file is rewritten, what changes is there twice
+            - --maxmemory
+            - 128mb
+            # a full Redis refuses a write, which the cache takes; evicting would take the
+            # queues and the schedules of BullMQ
+            - --maxmemory-policy
+            - noeviction
+          ports:
+            - { name: redis, containerPort: 6379 }
+          startupProbe:
+            # the file is read before a command is answered
+            exec: { command: [sh, -c, 'redis-cli ping | grep -q PONG'] }
+            periodSeconds: 2
+            failureThreshold: 45
+          livenessProbe:
+            exec: { command: [sh, -c, 'redis-cli ping | grep -q PONG'] }
+            periodSeconds: 10
+            failureThreshold: 3
+            timeoutSeconds: 3
+          readinessProbe:
+            exec: { command: [sh, -c, 'redis-cli ping | grep -q PONG'] }
+            periodSeconds: 5
+            failureThreshold: 2
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        storageClassName: standard
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }

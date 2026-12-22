@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - deployment-api.yaml
+  - deployment-worker.yaml
+  - autoscaler.yaml
+  - disruption.yaml
+  - route.yaml
+  - service.yaml
+  - traffic.yaml

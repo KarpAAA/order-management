@@ -1,0 +1,22 @@
+# The five processes, with nothing in it that belongs to one environment (docs/adr/0030).
+# An overlay adds the registry, the copies, the settings and the secrets: each Deployment
+# names `<service>-config` and `<service>-secrets`, and the overlay makes them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs: { app.kubernetes.io/part-of: oms }
+    includeTemplates: true
+resources:
+  - api
+  - inventory
+  - notifications
+  - payments
+components:
+  - ../components/pod-defaults
+patches:
+  - path: api/serving.yaml
+configMapGenerator:
+  # the hash of the content is in the name: a changed value is a new version of every
+  # Deployment that reads it
+  - name: common-config
+    envs: [common.env]

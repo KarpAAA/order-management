@@ -153,7 +153,7 @@ describe('RabbitOutboxPublisher', () => {
   it('closes its channel with the module', async () => {
     const { publisher, closed } = brokerWith();
 
-    await publisher.onModuleDestroy();
+    await publisher.onApplicationShutdown();
 
     expect(closed()).toBe(true);
   });

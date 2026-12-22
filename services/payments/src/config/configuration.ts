@@ -8,6 +8,12 @@ import type { ConfigType } from '@nestjs/config';
 let cached: ReturnType<typeof validateEnv> | undefined;
 const env = () => (cached ??= validateEnv(process.env));
 
+export const lifecycleConfig = registerAs('lifecycle', () => ({
+  healthPort: env().HEALTH_PORT,
+  drainTimeoutMs: env().SHUTDOWN_DRAIN_TIMEOUT_MS,
+}));
+export type LifecycleConfig = ConfigType<typeof lifecycleConfig>;
+
 export const loggingConfig = registerAs('logging', () => ({
   level: env().LOG_LEVEL,
   pretty: env().LOG_PRETTY,
@@ -82,6 +88,7 @@ export const gatewayConfig = registerAs('gateway', () => ({
 export type GatewayConfig = ConfigType<typeof gatewayConfig>;
 
 export const allConfigs = [
+  lifecycleConfig,
   loggingConfig,
   metricsConfig,
   databaseConfig,

@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { v7 as uuidv7 } from 'uuid';
 
+import { appConfig, databaseConfig } from '@config/configuration';
 import { PrismaService } from '@infra/database/prisma.service';
 import { LOG_DESTINATION } from '@infra/logger/logger.module';
 
@@ -41,9 +42,34 @@ export interface ApiApp {
 
 const TRANSACTION_FRAME = /^\s*(BEGIN|COMMIT|ROLLBACK|SELECT set_config\()/i;
 
-export async function createApiApp(): Promise<ApiApp> {
+export interface ApiAppOptions {
+  /** Proxies in front of the api; none unless the test says so. */
+  trustProxyHops?: number;
+  /** Another replica than the one of the environment, which is read once per file. */
+  replicaUrl?: string;
+  /** Another way to the database of this file. */
+  databaseUrl?: string;
+  /** Another size of the pool of the primary than the one of `.env.test`. */
+  poolMax?: number;
+}
+
+export async function createApiApp({
+  replicaUrl,
+  databaseUrl,
+  poolMax,
+  ...options
+}: ApiAppOptions = {}): Promise<ApiApp> {
   const logs = captureLogs();
   const moduleRef = await Test.createTestingModule({ imports: [ApiModule] })
+    .overrideProvider(appConfig.KEY)
+    .useValue({ ...appConfig(), ...options })
+    .overrideProvider(databaseConfig.KEY)
+    .useValue({
+      ...databaseConfig(),
+      ...(replicaUrl && { replicaUrl }),
+      ...(databaseUrl && { url: databaseUrl }),
+      ...(poolMax && { poolMax }),
+    })
     // the log of the app goes to memory: every 4xx is a warn by design, and the suite
     // provokes hundreds of them
     .overrideProvider(LOG_DESTINATION)
@@ -79,7 +105,7 @@ interface ExpressLayer {
 }
 
 /** Reads Express 5's router (`app.router.stack`); each route layer knows its path and verbs. */
-function registeredRoutes(app: NestExpressApplication): string[] {
+export function registeredRoutes(app: NestExpressApplication): string[] {
   // Express's own types hide `route.methods`; the router is read as the plain object it is
   const express = app.getHttpAdapter().getInstance() as unknown as {
     router: { stack: ExpressLayer[] };

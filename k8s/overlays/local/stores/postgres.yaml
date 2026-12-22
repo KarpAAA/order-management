@@ -1,0 +1,131 @@
+# The database of the api: a primary and two replicas, a node each (docs/adr/0034). CloudNativePG
+# makes the pods, their disks and three Services: postgres-rw is the primary, whoever that is now,
+# postgres-ro the replicas.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  bootstrap:
+    initdb:
+      database: oms
+      # owns the database and the tables, and is no superuser
+      owner: oms
+      secret: { name: postgres-owner }
+  # a pooler never closes its connections: waiting for that, 180 s by default, only puts off the
+  # failover, and a new connection is refused meanwhile
+  smartShutdownTimeout: 0
+  storage: { storageClass: standard, size: 2Gi }
+  postgresql:
+    synchronous:
+      # a commit waits until one of the two replicas has it on disk, whichever is first
+      method: any
+      number: 1
+      # with no replica left nothing is written: what was acknowledged is never lost
+      dataDurability: required
+      # and a replica is promoted only when it is sure to have all of it
+      failoverQuorum: true
+    parameters:
+      shared_buffers: 64MB
+      # a long read on a replica does not lose its rows to a vacuum of the primary (ADR 0009)
+      hot_standby_feedback: 'on'
+      # a replica that is away for long is rebuilt; it does not fill the disk of the primary
+      max_slot_wal_keep_size: 512MB
+      # 5 s by default: after a failover no commit is acknowledged before a replica has found the
+      # new primary
+      wal_retrieve_retry_interval: 500ms
+  affinity:
+    # two copies on one node would be lost together
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  resources:
+    requests: { cpu: 100m, memory: 192Mi }
+    limits: { memory: 512Mi }
+---
+# The role of the api and the worker (docs/adr/0006). Here and not in the migrations, which give
+# it its rights: the owner may not create roles.
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: postgres-oms-app
+spec:
+  cluster: { name: postgres }
+  name: oms_app
+  login: true
+  passwordSecret: { name: postgres-app-role }
+---
+# PgBouncer in transaction mode in front of the primary (docs/adr/0008), for the application role
+# only: the migrations go to postgres-rw as the owner. What differs from its defaults was measured
+# (docs/adr/0034).
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pgbouncer
+spec:
+  cluster: { name: postgres }
+  type: rw
+  instances: 2
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      # of each of the two
+      max_client_conn: '250'
+      default_pool_size: '10'
+      # 15 s by default: that long after a failure every client is refused, also when a new
+      # primary is there
+      server_login_retry: '1'
+  template:
+    metadata: {}
+    spec:
+      # with its node one of two is lost, not both. By the label of CloudNativePG: it has its own
+      # app.kubernetes.io/name
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { cnpg.io/poolerName: pgbouncer }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: pgbouncer
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+# The same in front of the replicas, both behind one address (docs/adr/0033).
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pgbouncer-ro
+spec:
+  cluster: { name: postgres }
+  type: ro
+  instances: 2
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      # of each of the two
+      max_client_conn: '250'
+      default_pool_size: '10'
+      # 15 s by default: that long after a failure every client is refused, also when a new
+      # primary is there
+      server_login_retry: '1'
+  template:
+    metadata: {}
+    spec:
+      # with its node one of two is lost, not both. By the label of CloudNativePG: it has its own
+      # app.kubernetes.io/name
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: { cnpg.io/poolerName: pgbouncer-ro }
+          matchLabelKeys: [pod-template-hash]
+      containers:
+        - name: pgbouncer
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 128Mi }

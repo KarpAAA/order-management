@@ -9,7 +9,7 @@ import { PrismaClient } from './generated/prisma/client';
 import { MeasuredPrismaPg, measurePool } from './pool.metrics';
 import { PrismaService } from './prisma.service';
 
-import type { OnModuleDestroy } from '@nestjs/common';
+import type { OnApplicationShutdown } from '@nestjs/common';
 
 /**
  * The client of the read replica, WITHOUT tenant scoping (docs/adr/0009-read-replica-routing.md).
@@ -17,9 +17,10 @@ import type { OnModuleDestroy } from '@nestjs/common';
  * routed. Nothing connects at boot: a replica that is down must not stop the process.
  */
 @Injectable()
-export class ReplicaPrismaService implements OnModuleDestroy {
+export class ReplicaPrismaService implements OnApplicationShutdown {
   readonly enabled: boolean;
   readonly client: PrismaClient;
+  private readonly log: Logger;
 
   constructor(
     @Inject(databaseConfig.KEY) config: DatabaseConfig,
@@ -27,13 +28,19 @@ export class ReplicaPrismaService implements OnModuleDestroy {
     @Inject(LOGGER) logger: Logger,
     @Optional() @Inject(METRICS) metrics: Metrics = silentMetrics,
   ) {
+    this.log = logger.child({ context: 'ReadReplica' });
     this.enabled = config.replicaUrl !== undefined;
     this.client = config.replicaUrl
       ? createReplicaClient(config.replicaUrl, config, logger, metrics)
       : primary;
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** A read that could have been served here and was not: the primary serves it. */
+  reportUnanswered(err: unknown): void {
+    this.log.warn({ err }, 'the replica did not answer, reading the primary');
+  }
+
+  async onApplicationShutdown(): Promise<void> {
     if (this.enabled) await this.client.$disconnect();
   }
 }

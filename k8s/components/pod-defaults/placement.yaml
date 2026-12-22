@@ -1,0 +1,35 @@
+# Where the copies of a process stand, and how soon they leave a node that is gone
+# (docs/adr/0037). `kind` and `name` are only here because a patch must have them.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: any
+spec:
+  template:
+    spec:
+      # Two copies on one node are lost with it. As even as the nodes allow, one apart at most;
+      # more copies than nodes are allowed (an autoscaler may ask for them), a pile is not.
+      topologySpreadConstraints:
+        - topologyKey: kubernetes.io/hostname
+          maxSkew: 1
+          whenUnsatisfiable: DoNotSchedule
+          # a node that is gone has a taint its pods do not bear: it is no place to count
+          nodeTaintsPolicy: Honor
+          # the copies of this process and of its version: its own name is added from the
+          # pod, so one patch serves every Deployment, and the old copies of a rolling update
+          # are not counted against the new ones
+          labelSelector:
+            matchLabels: { app.kubernetes.io/part-of: oms }
+          matchLabelKeys: [app.kubernetes.io/name, pod-template-hash]
+      # 300 s by default: five minutes with a copy short after a node is lost, on top of the
+      # 40-50 s it takes to call it lost. Our processes keep nothing on a node; a copy started
+      # elsewhere for a node that comes back costs a boot
+      tolerations:
+        - key: node.kubernetes.io/unreachable
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30
+        - key: node.kubernetes.io/not-ready
+          operator: Exists
+          effect: NoExecute
+          tolerationSeconds: 30

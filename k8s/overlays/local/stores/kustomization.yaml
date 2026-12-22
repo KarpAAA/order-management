@@ -1,0 +1,43 @@
+# The stores of the local cluster (docs/adr/0034). In the overlay: where the data is belongs to
+# the environment, elsewhere a store may be one somebody else runs.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: oms
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: oms
+      app.kubernetes.io/component: store
+resources:
+  - postgres.yaml
+  - postgres-others.yaml
+  - rabbitmq.yaml
+  - redis.yaml
+generatorOptions:
+  # named in custom resources, where Kustomize does not look for a name to change
+  disableNameSuffixHash: true
+secretGenerator:
+  # not in git: `pnpm k8s:deploy` copies a missing file from its .example
+  - name: postgres-owner
+    type: kubernetes.io/basic-auth
+    envs: [postgres-owner.secrets.env]
+  - name: postgres-app-role
+    type: kubernetes.io/basic-auth
+    envs: [postgres-app-role.secrets.env]
+  - name: postgres-payments-owner
+    type: kubernetes.io/basic-auth
+    envs: [postgres-payments-owner.secrets.env]
+  - name: postgres-payments-app-role
+    type: kubernetes.io/basic-auth
+    envs: [postgres-payments-app-role.secrets.env]
+  - name: postgres-inventory-owner
+    type: kubernetes.io/basic-auth
+    envs: [postgres-inventory-owner.secrets.env]
+  - name: postgres-inventory-app-role
+    type: kubernetes.io/basic-auth
+    envs: [postgres-inventory-app-role.secrets.env]
+  - name: postgres-notifications-owner
+    type: kubernetes.io/basic-auth
+    envs: [postgres-notifications-owner.secrets.env]
+  - name: postgres-notifications-app-role
+    type: kubernetes.io/basic-auth
+    envs: [postgres-notifications-app-role.secrets.env]

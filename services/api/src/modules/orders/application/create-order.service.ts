@@ -29,8 +29,9 @@ export class CreateOrderService {
   ) {}
 
   /**
-   * No aggregate to load, so: policy → cross-module reads (outside the transaction) →
-   * domain → insert. The currency and tax rate are snapshotted from the workspace.
+   * No aggregate to load, so: policy → cross-module reads (outside the transaction of the use
+   * case; inside the one of the key, docs/adr/0035) → domain → insert. The currency and tax
+   * rate are snapshotted from the workspace.
    */
   async execute(cmd: CreateOrderCommand, actor: Actor): Promise<{ id: string }> {
     this.policy.assertCanWrite(actor, this.tenant.membership());

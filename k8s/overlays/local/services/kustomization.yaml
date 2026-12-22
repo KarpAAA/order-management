@@ -1,0 +1,42 @@
+# The processes in the local cluster. The tags of the images are not here: `pnpm k8s:deploy`
+# writes them into k8s/.release (docs/adr/0030).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: oms
+resources:
+  - ../../../base
+  - trigger-authentication.yaml
+images:
+  - { name: oms-api, newName: localhost:5001/oms-api }
+  - { name: oms-payments, newName: localhost:5001/oms-payments }
+  - { name: oms-inventory, newName: localhost:5001/oms-inventory }
+  - { name: oms-notifications, newName: localhost:5001/oms-notifications }
+# Only the processes no autoscaler counts: a number here would be set back at every deploy, under
+# whatever load there is (k8s:check, docs/adr/0036).
+replicas:
+  - { name: worker, count: 1 }
+  - { name: inventory, count: 1 }
+configMapGenerator:
+  - name: common-config
+    behavior: merge
+    envs: [common.config.env]
+  - name: api-config
+    envs: [api.config.env]
+  - name: payments-config
+    envs: [payments.config.env]
+  - name: notifications-config
+    envs: [notifications.config.env]
+secretGenerator:
+  # not in git: `pnpm k8s:deploy` copies a missing file from its .example
+  - name: api-secrets
+    envs: [api.secrets.env]
+  - name: payments-secrets
+    envs: [payments.secrets.env]
+  - name: inventory-secrets
+    envs: [inventory.secrets.env]
+  - name: notifications-secrets
+    envs: [notifications.secrets.env]
+  # named in a TriggerAuthentication, where Kustomize does not look for a name to change
+  - name: keda-rabbitmq
+    envs: [keda-rabbitmq.secrets.env]
+    options: { disableNameSuffixHash: true }

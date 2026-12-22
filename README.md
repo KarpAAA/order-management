@@ -419,6 +419,129 @@ are the scenarios (`docs/perf/3.13-system-tests.md`). The logs of every containe
 to look at; the next run starts from nothing all the same, the scenarios spend the seeded
 stock. Why four scenarios and not the suite of every service again: ADR 0022.
 
+## Kubernetes (Step 5)
+
+A local cluster of four nodes, each a Docker container (kind), with a registry beside it
+(ADR 0029). Prerequisites: `winget install Kubernetes.kind Kubernetes.kubectl Derailed.k9s`
+(k9s is a terminal UI for the cluster).
+
+```cmd
+pnpm k8s:up        & rem create the cluster, the registry and the operators of the stores, or start what was stopped
+pnpm k8s:stop      & rem stop them: the memory is free, the cluster and its data are kept
+pnpm k8s:down      & rem delete the cluster AND the data of its stores (the registry keeps its images)
+kubectl --context kind-oms get nodes
+k9s --context kind-oms
+```
+
+**Deploy.** The processes and their stores run in the cluster (ADR 0030, 0034); Mailpit
+and `fake-psp` stay in compose. The cluster has data of its own, but it shares the
+provider and the mail server with `pnpm dev` and the `app` profile, and there is no memory for
+both: stop those first.
+
+```cmd
+pnpm k8s:infra     & rem mailpit and fake-psp: what the cluster still takes from compose
+pnpm k8s:up
+pnpm k8s:deploy    & rem images, the observability stack, the stores (waited for), the migrations, the processes, the address of the API; then the images of old releases are removed
+pnpm k8s:seed      & rem once: the stores of the cluster start empty, this is the data of the seeds
+kubectl --context kind-oms -n oms get pods -o wide
+pnpm k8s:url       & rem the address again: the port is another after every k8s:stop
+set DEMO_API_URL=http://127.0.0.1:<port>
+pnpm demo:orders -- --count 20
+```
+
+| Command                 | What                                                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `pnpm k8s:images`       | build and push only                                                                                                  |
+| `pnpm k8s:images-clean` | remove the images of old releases from the registry, Docker and the nodes; `-- --dry-run` only lists them (ADR 0029) |
+| `pnpm k8s:diff`         | what the manifests would change in the cluster, with the tags last deployed                                          |
+| `pnpm k8s:check`        | the manifests build, are valid and keep our rules; needs no cluster                                                  |
+| `pnpm k8s:seed`         | the data of the seeds, by Jobs from the images of the last deploy                                                    |
+
+**The stores** (ADR 0034, in `k8s/overlays/local/stores`). CloudNativePG runs `postgres`, the
+database of the api: a primary and two replicas, a node each, and a commit waits until one
+replica has it. PgBouncer is in front of the primary (`pgbouncer`) and of the replicas
+(`pgbouncer-ro`). The databases of payments, inventory and notifications are one instance each,
+Redis a StatefulSet of one, RabbitMQ three nodes by its operator, with a copy of every queue on
+each.
+
+```cmd
+kubectl --context kind-oms -n oms get clusters.postgresql.cnpg.io,poolers,rabbitmqclusters
+kubectl --context kind-oms -n oms get pods -l cnpg.io/cluster=postgres -L cnpg.io/instanceRole -o wide
+kubectl --context kind-oms -n oms exec postgres-1 -c postgres -- psql -d oms -c "select application_name, sync_state from pg_stat_replication"
+```
+
+**Failover** (`devtools/k8s/failover.mjs`). Two orders a second and five reads, the failure after
+10 s, and at the end the account: every order the API acknowledged is looked for, and the
+charges at the provider. A refused write is sent again with the same `Idempotency-Key`, when
+`Retry-After` says.
+
+```cmd
+pnpm k8s:failover -- --target postgres           & rem the pod of the primary is deleted (--force: killed)
+pnpm k8s:failover -- --target switchover         & rem the primary hands over, as in a planned stop
+pnpm k8s:failover -- --target node               & rem the node of the primary is switched off, on again after 90 s
+pnpm k8s:failover -- --target rabbitmq           & rem or redis, payments
+```
+
+It prints the errors by the second and ends with `lost 0, done twice 0, charged twice 0, …`.
+What was measured, and why the settings of the stores differ from their defaults: ADR 0034.
+
+**The way in** (ADR 0031): a load balancer (cloud-provider-kind) → Envoy (Envoy Gateway) → the
+pods of the api, `/v1` only.
+
+```cmd
+kubectl --context kind-oms -n oms get gateway,httproute
+pnpm k8s:load                      & rem 40 requests a second: their answers, and the share of each pod
+pnpm k8s:load -- --restart         & rem the same while every pod of the api is replaced
+```
+
+**Observability** (ADR 0038, in `k8s/overlays/local/observability`). `pnpm k8s:grafana` opens the
+Grafana of the cluster on http://localhost:3001 for as long as it runs; stop the one of compose
+first (`docker compose stop lgtm`), it has the same port. The dashboards are the ones of compose,
+and `OMS · Kubernetes`: the copies and their nodes, what each takes, the way in.
+
+```
+{service_name=~"oms-.+"} | correlationId="<x-correlation-id of the answer>"    Loki: one request, all pods
+{service_name="oms-api"} | k8s_node_name="oms-worker2"                         Loki: the api of one node
+{service_name="oms-gateway"} | json | status >= 500                            Loki: what Envoy answered
+{resource.k8s.pod.name="worker-…"}                                             Tempo: the traces of a pod
+```
+
+A line of a pod is in Loki a few seconds after it was written, and a new pod is in Prometheus
+within half a minute, by itself. Lines and traces are kept for 7 days, metrics for 35.
+
+**Probes and the end of a process** (ADR 0032). To see them:
+
+```cmd
+kubectl --context kind-oms -n oms get endpointslices -l kubernetes.io/service-name=api -w
+kubectl --context kind-oms -n oms get pods -w
+kubectl --context kind-oms -n oms patch pooler pgbouncer --type merge -p "{\"spec\":{\"instances\":0}}"
+rem api and worker: 0/1, no restart; then the same with 2 instead of 0
+kubectl --context kind-oms -n oms rollout restart deployment/worker
+```
+
+The manifests are in `k8s/`: `base` (the same everywhere), `components/pod-defaults` (what
+every pod has), `migrations` (the Jobs), `overlays/local` (this cluster). A setting is a line
+of `overlays/local/services/<service>.config.env`. The secrets are `*.secrets.env` beside
+them, outside git, copied from their `.example` when missing. A pod that does not work:
+`kubectl describe pod` when its container has not started, `kubectl logs --previous` when it
+has and died.
+
+**Memory.** The cluster with everything in it takes about 6 GB, 0.9 of it the observability stack,
+half a gigabyte more under load, and building the images more for a while: 8 GB for WSL. When WSL
+has too little: `.wslconfig` is one file for the whole machine, so a switch sets it while you work
+here and puts it back:
+
+```cmd
+pnpm k8s:memory on     & rem 8 GB, 6 processors; the file as it was: .wslconfig.before-oms
+pnpm k8s:memory off    & rem the file as it was, byte for byte
+pnpm k8s:memory        & rem what is set now
+```
+
+Each takes effect when WSL starts again, which stops **every** container of the machine: quit
+Docker Desktop, `wsl --shutdown`, start Docker Desktop. By hand it is the same: in
+`%USERPROFILE%\.wslconfig` set `memory=8GB` and `processors=6` under `[wsl2]`, and to go back
+copy `.wslconfig.before-oms` over it. 8 GB is a ceiling, not a reservation.
+
 ## Mutation testing (Stryker)
 
 ```cmd
@@ -502,6 +625,8 @@ services/notifications/ NestJS service: src/entrypoints/main.worker.ts, its own 
 packages/contracts/  message contracts between services: versioned zod schemas, exchange
                      names (ADR 0011, ADR 0012); released/ and the map of parties (ADR 0021)
 devtools/fake-psp/   external PSP simulator (not part of the system)
+devtools/k8s/        the local cluster, its registry, the memory of WSL (ADR 0029); deploy and check (ADR 0030)
 devtools/system/     system tests: the stack of docker-compose.system.yml through its HTTP API (ADR 0022)
+k8s/                 the manifests of the services: base, migrations, overlays/local (ADR 0030)
 docs/                architecture, requirements, ADRs, conventions backlog, requests.http
 ```

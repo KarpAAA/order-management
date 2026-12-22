@@ -1,0 +1,13 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: any
+spec:
+  # one more pod at a time, and an old one leaves only when a new one is ready
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  # a pod that is ready and dies at its first work stops the rollout
+  minReadySeconds: 5
+  # and the rollout is called failed after this
+  progressDeadlineSeconds: 180

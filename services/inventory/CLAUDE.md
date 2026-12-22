@@ -18,7 +18,7 @@ db-roles: owner + inventory_app # DATABASE_ADMIN_URL migrates and seeds; DATABAS
 outbox: yes                     # table `outbox` + a relay in this process (ADR 0014)
 broker: rabbitmq                # in: queue `inventory.commands`; out: exchange `events`
 queue: none                     # no BullMQ, no Redis
-processes: worker               # one process: a broker consumer, the relay of the outbox, the cleanups of the outbox and the inbox; no HTTP
+processes: worker               # one process: a broker consumer, the relay of the outbox, the cleanups of the outbox and the inbox; HTTP for its probes only (HEALTH_PORT, ADR 0032)
 dlq: alert                      # a command given up → `inventory.commands.dlq` + an `error` line + `broker_messages_parked_total` (ADR 0027)
 cron: none                      # the cleanups are timers of the process (`*_CLEANUP_INTERVAL_MS`)
 validation: zod                 # messages through `parseMessage()` of @oms/contracts; env through zod

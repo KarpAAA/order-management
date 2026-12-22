@@ -10,11 +10,18 @@ const env = () => (cached ??= validateEnv(process.env));
 
 export const appConfig = registerAs('app', () => ({
   port: env().API_PORT,
+  trustProxyHops: env().TRUST_PROXY_HOPS,
   corsOrigins: env().CORS_ORIGINS,
   swaggerEnabled: env().SWAGGER_ENABLED,
   bullBoardEnabled: env().BULL_BOARD_ENABLED,
 }));
 export type AppConfig = ConfigType<typeof appConfig>;
+
+export const lifecycleConfig = registerAs('lifecycle', () => ({
+  healthPort: env().HEALTH_PORT,
+  drainTimeoutMs: env().SHUTDOWN_DRAIN_TIMEOUT_MS,
+}));
+export type LifecycleConfig = ConfigType<typeof lifecycleConfig>;
 
 export const loggingConfig = registerAs('logging', () => ({
   level: env().LOG_LEVEL,
@@ -139,6 +146,7 @@ export type OrderSagaConfig = ConfigType<typeof orderSagaConfig>;
 
 export const allConfigs = [
   appConfig,
+  lifecycleConfig,
   loggingConfig,
   metricsConfig,
   databaseConfig,

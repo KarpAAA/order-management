@@ -1,0 +1,25 @@
+# How many copies of payments there are (docs/adr/0036): by the commands that wait for one. A copy
+# mostly waits on the provider, so its CPU says nothing of the work that is there.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: payments
+spec:
+  scaleTargetRef: { name: payments }
+  # never none: the relay of its outbox runs in the same process, and the answers of the charges
+  # it has made would wait for the next command. Two, as before: one is a node away from none
+  minReplicaCount: 2
+  # a queue that grows may be a provider that is down. More copies would call it more, each with
+  # a circuit breaker of its own (docs/adr/0020): a small ceiling keeps the harm small
+  maxReplicaCount: 3
+  triggers:
+    - type: rabbitmq
+      metadata:
+        # the management API counts the messages a copy holds and has not settled too: a copy
+        # that is full does not make the queue look empty
+        protocol: http
+        queueName: payments.commands
+        mode: QueueLength
+        # RABBITMQ_PREFETCH: a copy that holds that many is busy
+        value: '10'
+      authenticationRef: { name: rabbitmq }

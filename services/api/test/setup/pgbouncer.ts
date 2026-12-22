@@ -2,6 +2,7 @@ import { GenericContainer } from 'testcontainers';
 
 import { APP_ROLE } from './database-url';
 import { POSTGRES_ALIAS } from './postgres';
+import { REPLICA_ALIASES } from './replica';
 
 import type { StartedNetwork, StartedTestContainer } from 'testcontainers';
 
@@ -31,12 +32,35 @@ auth_file = /etc/pgbouncer/userlist.txt
 default_pool_size = 5
 `;
 
+// One address with both standbys behind it, as a Service has: a server connection goes to the
+// next host, and a transaction takes the next connection, so two in a row meet two servers.
+const REPLICAS_CONFIG = `[databases]
+* = host=${REPLICA_ALIASES.join(',')} port=5432
+
+[pgbouncer]
+listen_addr = 0.0.0.0
+listen_port = ${String(PORT)}
+unix_socket_dir =
+pool_mode = transaction
+auth_type = scram-sha-256
+auth_file = /etc/pgbouncer/userlist.txt
+default_pool_size = 4
+server_round_robin = 1
+`;
+
 /** PgBouncer in transaction mode in front of the run's Postgres, for the application role. */
-export function startPgBouncer(network: StartedNetwork): Promise<StartedTestContainer> {
+export const startPgBouncer = (network: StartedNetwork): Promise<StartedTestContainer> =>
+  start(network, CONFIG);
+
+/** The same in front of the two standbys. */
+export const startReplicaPooler = (network: StartedNetwork): Promise<StartedTestContainer> =>
+  start(network, REPLICAS_CONFIG);
+
+function start(network: StartedNetwork, config: string): Promise<StartedTestContainer> {
   return new GenericContainer(IMAGE)
     .withNetwork(network)
     .withCopyContentToContainer([
-      { content: CONFIG, target: '/etc/pgbouncer/pgbouncer.ini' },
+      { content: config, target: '/etc/pgbouncer/pgbouncer.ini' },
       { content: `"${APP_ROLE}" "${APP_ROLE}"\n`, target: '/etc/pgbouncer/userlist.txt' },
     ])
     .withExposedPorts(PORT)

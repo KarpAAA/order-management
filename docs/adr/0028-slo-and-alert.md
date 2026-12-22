@@ -84,7 +84,8 @@ Mailpit: [RESOLVED] PlaceSuccessRatioLow (OMS page)
 - **An attempt that never ends is in neither part of the ratio.** A saga that hangs shows
   as orders placed and not paid, on the dashboard only; the timeouts of the saga end it as
   `timeout`, which is counted.
-- **The 30-day window is as long as the data of the dev volume.**
+- **The 30-day window is as long as the data of the dev volume.** (In the cluster Prometheus
+  keeps 35 days: ADR 0038.)
 - **No silence, no escalation, no runbook**: a mail to one address.
 - **The mail of the alert and the mails of notifications share one Mailpit.**
 

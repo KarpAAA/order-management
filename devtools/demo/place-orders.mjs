@@ -12,6 +12,8 @@ import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({
+  // pnpm 10 hands the `--` of `pnpm <script> -- --rate 40` on: past it every word is positional
+  args: process.argv.slice(2).filter((arg) => arg !== '--'),
   options: {
     api: { type: 'string', default: process.env.DEMO_API_URL ?? 'http://127.0.0.1:3000' },
     interval: { type: 'string', default: '1000' },

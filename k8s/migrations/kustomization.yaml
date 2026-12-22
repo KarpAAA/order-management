@@ -1,0 +1,16 @@
+# `prisma migrate deploy` of the four databases, before the Deployments (`pnpm k8s:deploy`).
+# Apart from base/: the order is the point, and `kubectl apply` has none.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: oms
+      app.kubernetes.io/component: migration
+    includeTemplates: true
+resources:
+  - api.yaml
+  - inventory.yaml
+  - notifications.yaml
+  - payments.yaml
+components:
+  - ../components/pod-defaults

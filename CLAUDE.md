@@ -1,7 +1,10 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 4: observability**, 4.6 done (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+Current step: **Step 5: Kubernetes** is done in its first pass: the stores in the cluster (ADR
+0034), autoscaling (ADR 0036), placement over the nodes (ADR 0037), observability in the cluster
+(5.8, ADR 0038); next is step 6 (see `docs/ROADMAP.md`, `docs/ROADMAP-6.md`; architecture:
+`docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
@@ -48,13 +51,15 @@ idempotency-key: required       # on POST /orders and POST /orders/{id}/place on
 validation: class-validator
 swagger-prod: off
 async-push: poll
-logs: stdout                    # JSON lines, pino behind LOGGER, correlationId from CLS (ADR 0023), traceId + spanId of the active span; to Loki by the agent `alloy` in a container, by OTLP under `pnpm dev` (OTEL_LOGS_EXPORTER, ADR 0026); LOG_LEVEL, LOG_PRETTY
+logs: stdout                    # JSON lines, pino behind LOGGER, correlationId from CLS (ADR 0023), traceId + spanId of the active span; to Loki by the agent `alloy` in a container (in the cluster one on every node, ADR 0038), by OTLP under `pnpm dev` (OTEL_LOGS_EXPORTER, ADR 0026); LOG_LEVEL, LOG_PRETTY
 traces: otlp                    # the SDK is a preload (`node --require ./dist/instrumentation.js`); OTEL_EXPORTER_OTLP_ENDPOINT unset = off (ADR 0025)
 metrics-endpoint: port          # GET /metrics on METRICS_PORT of every process (9464 api, 9465 worker; 0 = off), pulled by Prometheus (ADR 0027)
+health: terminus                # /health/live, /health/ready: the api on API_PORT, the worker on HEALTH_PORT, which serves nothing else (ADR 0032)
+deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in it too, by operators (ADR 0034); autoscaled and spread (ADR 0036, 0037); an observability stack of its own (ADR 0038); Mailpit, fake-psp in compose
 tracker: none
 merge: merge-commit
 testing: vitest                 # projects unit + e2e; test levels per requirement in docs/requirements.md
-ci: github-actions              # PR + main: static (+ promtool on the SLO rules), unit, e2e, migrations, contracts, audit; PR: commits; main + nightly: mutation, contract, system
+ci: github-actions              # PR + main: static (+ promtool on the SLO rules, k8s:check on the manifests), unit, e2e, migrations, contracts, audit; PR: commits; main + nightly: mutation, contract, system
 hooks: husky                    # pre-commit: lint-staged; commit-msg: commitlint + no AI trailers; pre-push: typecheck + unit
 ```
 
@@ -95,7 +100,18 @@ pnpm test:contract     # Schemathesis vs /docs-json in compose project oms-contr
 pnpm test:system       # the four services from their images in compose project oms-system, four scenarios through the HTTP API (devtools/system; SYSTEM_KEEP_STACK=1 leaves it up, pnpm system:down removes it)
 pnpm test:migrations   # guard + fresh + drift (migrate diff) + upgrade on base seed (Testcontainers)
 pnpm test:rules        # promtool on the SLO recording rules (devtools/observability/rules; Docker)
-pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50)
+pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50, --api <k8s:url>)
+pnpm k8s:infra         # mailpit, fake-psp: what the cluster takes from compose
+pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway, cloud-provider-kind, metrics-server, KEDA and the operators of the stores, created or started; k8s:stop keeps it and its data, k8s:down deletes both (devtools/k8s)
+pnpm k8s:deploy        # images → registry, the observability stack, the stores (both waited for), migration Jobs, the five Deployments from k8s/ (namespace oms), 3 copies of every queue, old images removed; k8s:images, k8s:diff; needs k8s:infra + k8s:up
+pnpm k8s:images-clean  # images of old releases out of the registry, Docker and the nodes; the last step of k8s:deploy (-- --dry-run lists them)
+pnpm k8s:seed          # the seeds as Jobs from the images of the last deploy: the stores of the cluster start empty
+pnpm k8s:failover      # orders while a store dies, then the account: lost, done twice, charged twice (-- --target postgres | switchover | node | rabbitmq | redis | payments, --force)
+pnpm k8s:grafana       # Grafana of the cluster on http://localhost:3001 while it runs (the port of `lgtm`: stop that one first)
+pnpm k8s:url           # where the API of the cluster is reached from this machine: the port is another at every start
+pnpm k8s:load          # a steady stream through the Gateway: what it got, and from which pod (-- --rate 40, --seconds 20, --restart: during a rolling update)
+pnpm k8s:check         # k8s/ builds, is valid (kubeconform) and keeps our rules; Docker, no cluster
+pnpm k8s:memory on     # 8 GB for WSL while working here, `off` puts .wslconfig back; takes effect after `wsl --shutdown`, which the person does
 pnpm test:mutation     # Stryker on orders domain/ + application/ + money.ts; report only (reports/mutation)
 docker compose --profile app up --build   # migrate + api + worker from one image; payments, inventory and notifications each from its own, with its migrate step; alloy (the agent that takes their log lines to Loki)
 ```
@@ -528,6 +544,152 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     (`common/tracing/__test__/recording-tracer.ts`): the provider is global to the file;
   - the carrier and the preload are copied in the three other services, without the link:
     a fix in one is made in the others.
+- **The cluster is kind, four nodes, and a script names its context** (ADR 0029;
+  `devtools/k8s`). Consequences:
+  - a kubectl call of a script goes through `devtools/k8s/shell.mjs`: the context `kind-oms`,
+    and the newest kubectl of the PATH (the one of Docker Desktop is too old and comes first);
+  - a change of `kind.yaml` is a new cluster (`k8s:down`, `k8s:up`); the node image belongs
+    to a release of kind and is pinned by its digest;
+  - a node does not share the Docker of the host: an image reaches it through the registry
+    only, as `localhost:5001/<name>`;
+  - `devtools/k8s/images.mjs` removes the images of old releases: the last deploy, what a pod uses
+    and the version before stay (ADR 0029). The registry is stopped while it collects, and pushing
+    and removing hold one lock: a new script that pushes takes `lockImages()`;
+  - never run `wsl --shutdown` or `k8s:memory` without a clear yes: both reach every project
+    of the machine.
+- **The processes run in the cluster from `k8s/`** (ADR 0030; Kustomize: `base`,
+  `components/pod-defaults`, `migrations`, `overlays/local`).
+  Consequences:
+  - a setting of the cluster is a line in `overlays/local/services/*.config.env`, and only when
+    it differs from the default of `env.schema.ts`; a key that schema does not have fails
+    `k8s:check`. A secret is a line in the `*.secrets.env` and in its `.example`; the first is
+    never in git;
+  - `DATABASE_ADMIN_URL` is read by the migration Jobs and by nothing else (`k8s:check`);
+  - `enableServiceLinks: false` in every pod: without it a Service `<x>` puts `<X>_PORT` into
+    the environment, and `API_PORT` is a setting of ours;
+  - a new process is a Deployment in `base` whose container is called `app` (the patches of
+    `pod-defaults` go by that name), its settings in the overlay, its name in `DEPLOYMENTS`
+    and its image in `SERVICES` of `devtools/k8s/release.mjs`; a Service only if somebody
+    calls it;
+  - a container has requests and a memory limit, and no CPU limit;
+  - never `kubectl apply -k` an overlay: it has no tags. `pnpm k8s:deploy`, or
+    `k8s/.release/services`, which it wrote;
+  - no `latest` and no tag pushed twice with another content;
+  - the root of a container is read-only: a process that writes a file writes to `/tmp`;
+  - the cluster has stores of its own, but shares `fake-psp` and Mailpit with `pnpm dev` and
+    the `app` profile, and the memory is not there for both: one at a time.
+- **The stores run in the cluster, by their operators** (ADR 0034; `overlays/local/stores`,
+  `devtools/k8s/operators.mjs`, `stores.mjs`). `postgres` is CloudNativePG, three instances on
+  three nodes, `synchronous: any 1` with `dataDurability: required`; PgBouncer is a `Pooler`
+  (`pgbouncer`, `pgbouncer-ro`), two pods each; the three other databases one instance each;
+  Redis a StatefulSet; RabbitMQ three nodes by its operator. Consequences:
+  - a store belongs to the environment: its manifest is in the overlay, never in `base`;
+  - the owner of a database is no superuser and may not create roles: `*_app` is a
+    `DatabaseRole`, there before the migrations, which give it its rights;
+  - every `*_URL` names a host that is in the cluster, and `DATABASE_ADMIN_URL` never names a
+    pooler (`k8s:check`): PgBouncer looks the passwords up in the database, as the app role;
+  - a `Cluster` of more than one instance keeps `dataDurability: required`, `failoverQuorum`
+    and `podAntiAffinityType: required` (`k8s:check`): without them a failover may lose an
+    acknowledged commit, or two copies die with one node;
+  - a setting of a store that differs from its default says why, measured: `server_login_retry`,
+    `smartShutdownTimeout`, `wal_retrieve_retry_interval` (ADR 0034). Change one at a time and
+    measure again with `pnpm k8s:failover`;
+  - `k8s:deploy` waits for all three nodes of RabbitMQ before the processes: a quorum queue
+    gets its copies where nodes are when it is declared. A queue with fewer than three fails the
+    deploy;
+  - every pool of `pg` has `connectionTimeoutMillis` and a limit of silence
+    (`pool.limits.ts`, copied in the four services): a statement sent to a machine that is gone
+    is never answered, and without the limit holds its place for a quarter of an hour;
+  - `k8s:down` deletes the data; `k8s:stop` keeps it. No backup: a replica keeps no copy of
+    what was deleted;
+  - the data of the cluster is not the data of compose: `pnpm k8s:seed` once on a new cluster.
+- **The cluster has an observability stack of its own** (ADR 0038;
+  `overlays/local/observability`, namespace `observability`, `devtools/k8s/observability.mjs`).
+  `lgtm` is for `pnpm dev` and the `app` profile. Consequences:
+  - the dashboards, the alert and the rules are one copy for both, in `devtools/observability`: a new
+    file there is a line of its `kustomization.yaml` (`k8s:check`). A query has to work with and
+    without `pod` and `node`: never select on them, group by them;
+  - Prometheus finds a pod by its port `metrics`: a new process needs the port, not a target. A new
+    exporter is a job of `prometheus.config.yaml` with a `keep` list of its metrics;
+  - `pod` and `node` are labels in Prometheus, structured metadata in Loki (`k8s_pod_name`,
+    `k8s_node_name`) and attributes of the resource in Tempo (`k8s.pod.name`, `k8s.node.name`). In
+    Loki never a label: the one label stays `service_name`;
+  - a span is told its pod by the process (`pod-defaults/telemetry.yaml`). No service reads those
+    variables, and none is a setting of `env.schema.ts`;
+  - every store says how long it keeps, and has a limit of its size or of its rate; traces are kept
+    at least as long as lines, metrics longer than the longest window of `slo.yaml` (`k8s:check`);
+  - who is root, who mounts a path of the node and who has a token of the API server is a list in
+    `check.mjs`. A new name there is a decision for the ADR;
+  - the field names of the log pipeline are in two files, `devtools/alloy/config.alloy` and
+    `alloy.config.alloy` of the overlay: a change in one is made in the other;
+  - Grafana has no disk here: what is made in the UI is gone with its pod.
+- **The way in is the Gateway API** (ADR 0031; Envoy Gateway and cloud-provider-kind,
+  `devtools/k8s/addons.mjs`; the Gateway in `overlays/local/platform`, the HTTPRoute in
+  `base/api`). Consequences:
+  - only `/v1` is open. A new public path is a rule of an HTTPRoute and a line in `PUBLIC_PATHS`
+    of `devtools/k8s/check.mjs`; what else a process serves gets no route;
+  - Envoy sends to the addresses of the pods, read from the EndpointSlice, and chooses for every
+    request. A pod that is not ready gets nothing while at least half are; with fewer Envoy asks
+    them all (panic mode, ADR 0032);
+  - no retries in a route: a `POST` with no `Idempotency-Key` would be done twice. The one retry
+    is in `base/api/traffic.yaml`: a request that never reached a copy (`connect-failure`,
+    `refused-stream`, `reset-before-request`), once. Never a status, `reset` or `5xx`
+    (`k8s:check`). A connection has 1 s, and an address that fails one is out for 10 s;
+  - the controller of Envoy Gateway is two copies (`addons.mjs`): it carries no traffic, but
+    with it gone the proxies keep the address of a pod that is gone and never learn of the next;
+  - `TRUST_PROXY_HOPS` is the exact number of proxies that write `X-Forwarded-For` (1 in the
+    cluster, 0 elsewhere): one too many, and a caller writes its own address;
+  - the address is `pnpm k8s:url`; never write a port of it into a file;
+  - stop a `kubectl` you have started by its own PID, never by its image name.
+- **The cluster counts the copies, and spreads them over the nodes** (ADR 0036, 0037;
+  `base/*/autoscaler.yaml`, `components/pod-defaults/placement.yaml`, `devtools/k8s/autoscaling.mjs`).
+  Consequences:
+  - a Deployment an autoscaler counts has no line in `replicas:` of the overlay (`k8s:check`):
+    `apply` would set it back at every deploy. `k8s:deploy` takes the number out of what `apply`
+    remembers first (`handOver()`): without that the first deploy sets it to one;
+  - the api scales on its CPU, 70 % of `requests.cpu`: the request is a measure (500m, a copy at
+    20–30 requests a second). A change of what a request costs is a change of when it scales:
+    measure again with `k8s:load` and `kubectl top pods`;
+  - payments and notifications scale on their queue (KEDA, the management API, `protocol: http`:
+    held messages count). The target is `RABBITMQ_PREFETCH` (`k8s:check`), the minimum never 0
+    (the relay of the outbox, readiness is the consumer), the ceiling 3: a queue that grows may be
+    a provider that is down. A new queue to scale is a trigger with `authenticationRef: rabbitmq`;
+  - not scaled: the worker (one relay at a time), inventory (the lock of a hot row), BullMQ (cron
+    ticks only);
+  - every Deployment gets the spread (`maxSkew: 1` by name and `pod-template-hash`) and 30 s on a
+    node that is gone from `pod-defaults` (`k8s:check`). A process of two copies or more has a
+    PodDisruptionBudget `maxUnavailable: 1`, one of one copy has none (`k8s:check`);
+  - no `required` anti-affinity for a process: more copies than nodes are allowed, and a rolling
+    update would have nowhere to go;
+  - the api may take 512 MiB: a login hashes with argon2id, 64 MiB a hash in the four threads of
+    libuv. At 384 four logins at once killed a copy;
+  - copies are not moved back to a node that returns: the spread is even again at the next
+    rollout or scale.
+- **A process says when it can work, and leaves in one order** (ADR 0032;
+  `infrastructure/health/`, `infrastructure/lifecycle/`, `entrypoints/bootstrap.ts`).
+  Consequences:
+  - `live` asks nobody, ever. `ready` asks for what the process cannot work without, and its
+    entrypoint module lists it (`HealthModule.requiring(…)`): the api Postgres only, because
+    the cache and the broker have a substitute and are shared by all its replicas;
+  - the api has no connection to the broker: `MessagingModule` is imported by `WorkerModule`
+    (`process-graph.spec.ts`). Do not inject `AmqpConnection` into anything the api uses;
+  - what takes work (a consumer, a runner, a timer) stops **and is waited for** in
+    `onModuleDestroy`; what work is done with (a database client, Redis, a channel, SMTP) closes
+    in `onApplicationShutdown`. Prisma does not fail when it is used after its end, it opens
+    connections again: a wrong order is silent;
+  - never `enableShutdownHooks()`: `runProcess` calls the same hooks with a limit, and exits;
+  - never rely on `AmqpConnection.close()` to stop the consumers: it does not.
+    `RabbitSubscribers` cancels them by their tags. A quorum queue counts a cancelled consumer
+    until its last message is settled: a test waits for the line `no longer consuming`;
+  - `preStop + SHUTDOWN_DRAIN_TIMEOUT_MS + 3 s < terminationGracePeriodSeconds` (`k8s:check`);
+  - a probe has no line, no metric and no span (`isProbe`); the 503 of `ready` does not pass the
+    filter of the API;
+  - `src/instrumentation.ts` handles no signal: it leaves its shutdown under
+    `Symbol.for('oms.telemetry.shutdown')`, and `runProcess` calls it last;
+  - a test app that listens, or a `close()`, runs the same phases:
+    `services/payments/test/payments/shutdown.e2e-spec.ts` needs `RABBITMQ_PREFETCH` above 1;
+  - the lifecycle, the health module and `bootstrap.ts` are copied in the three other services: a
+    fix in one is made in the others.
 - **The system as a whole is tested by four scenarios, not by a fifth suite of rules**
   (ADR 0022; `devtools/system`, `docker-compose.system.yml`, `pnpm test:system`). All four
   services from their images, and a test that knows what a client and an operator know: the
@@ -538,8 +700,8 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     database and no queue. What it cannot see through its three windows is a finding;
   - it waits with `eventually()` only, and for the history of the order (`STOCK_RELEASED`)
     where the order of two commands matters. Never a sleep;
-  - a new queue with a consumer is a line in `CONSUMED_QUEUES` (`test/setup/global.ts`): the
-    run starts when every queue has its consumer, and an event published before that is lost;
+  - the run starts when every service is `healthy`, which is when each of its queues has its
+    consumer: an event published before that is lost. A new service has a `healthcheck`;
   - one file, serial, on a stack built from nothing: the scenarios spend the seeded stock
     and share the provider. A scenario gives the settings of `fake-psp` back, and none uses
     `failureRate` (it would open the circuit of payments for the next ones);
@@ -561,8 +723,9 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   `transactional.adapter.ts` (first statement of `@Transactional()`) and the extension (wraps
   a query outside a transaction). Consequences:
   - bind the tenant BEFORE the transaction begins; bound later, the database stays closed;
-  - the scoped root client (`READ_DB`) used inside `@Transactional()` runs on another
-    connection and does not see that transaction's writes: use `txHost.tx` there;
+  - `READ_DB` inside a transaction of the current scope is that transaction (ADR 0035): a
+    unit of work holds one connection, and a second one would wait for the first as soon as
+    the pool is busy. Never read through `PrismaService` inside a transaction;
   - raw SQL or the unscoped client on a tenant table returns nothing without `set_config`;
   - a new table needs `GRANT … TO oms_app` in its migration, and with a `workspace_id` also
     `ENABLE ROW LEVEL SECURITY` + the `tenant_isolation` policy (`migrate diff` sees neither;
@@ -713,6 +876,8 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   (not in its `opts` through a BullMQ instrumentation), a trace id is not the correlation
   id, and a row of the outbox, a delayed message and a notification carry the context, which
   the conventions do not foresee (`docs/conventions-backlog.md` §26).
+- `ready` of the api does not check Redis and the broker (`ops/health.md` §1 asks for both), and
+  the process does not call `enableShutdownHooks()` (§2): `docs/conventions-backlog.md` §30, §31.
 - `POST …/orders/{id}/cancel` has two success statuses, 204 and 202
   (`http/controller.md`: one status per route): `docs/conventions-backlog.md` §16.
 - `OrderSaga` does not extend `AggregateRoot`: it records no events, and its version is

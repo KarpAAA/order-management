@@ -1,0 +1,117 @@
+// The agent that takes the log lines of the pods of its node to Loki (docs/adr/0038). A process
+// writes JSON lines to stdout and knows nothing of this. The containerd of the node keeps them in
+// files, and this reads the files. The one of compose asks Docker (devtools/alloy/config.alloy);
+// what arrives in Loki has the same names from both.
+
+discovery.kubernetes "pods" {
+  role = "pod"
+  // ours, and the proxies of the way in
+  namespaces {
+    names = ["oms", "envoy-gateway-system"]
+  }
+  // its own node only: the files of the others are not here
+  selectors {
+    role  = "pod"
+    field = "spec.nodeName=" + sys.env("NODE_NAME")
+  }
+}
+
+discovery.relabel "pods" {
+  targets = discovery.kubernetes.pods.targets
+
+  // a target per port of a container: one is enough for its file
+  rule {
+    source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_container_name", "__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+    regex         = "oms;app;(.+)"
+    target_label  = "service_name"
+    // oms-api, oms-worker, …: what src/instrumentation.ts names the process
+    replacement   = "oms-$1"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_gateway_envoyproxy_io_owning_gateway_name", "__meta_kubernetes_pod_container_name"]
+    regex         = "public;envoy"
+    target_label  = "service_name"
+    replacement   = "oms-gateway"
+  }
+  // the stores, the operators and the Jobs of the migrations are not collected
+  rule {
+    source_labels = ["service_name"]
+    regex         = "oms-.+"
+    action        = "keep"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_namespace", "__meta_kubernetes_pod_name", "__meta_kubernetes_pod_uid", "__meta_kubernetes_pod_container_name"]
+    regex         = "(.+);(.+);(.+);(.+)"
+    target_label  = "__path__"
+    // the braces: `$1_` would be a group called `1_`
+    replacement   = "/var/log/pods/${1}_${2}_${3}/${4}/*.log"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "k8s_pod_name"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_node_name"]
+    target_label  = "k8s_node_name"
+  }
+}
+
+loki.source.file "pods" {
+  targets    = discovery.relabel.pods.output
+  forward_to = [loki.process.lines.receiver]
+
+  // `*.log` is one file for every start of the container
+  file_match {
+    enabled     = true
+    sync_period = "5s"
+  }
+}
+
+loki.process "lines" {
+  // the time, the stream and the flag containerd writes before a line
+  stage.cri { }
+
+  // a line that is not JSON (the last words of a process that crashed) passes as it is
+  stage.json {
+    expressions = {
+      time          = "",
+      context       = "",
+      correlationId = "",
+      trace_id      = "traceId",
+      span_id       = "spanId",
+    }
+  }
+
+  // when the process wrote the line, not when the agent read it
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+
+  // Not labels: a label is a stream, and a pod has a new name at every rollout. Beside the line,
+  // unindexed, and still a filter: {service_name="oms-worker"} | k8s_node_name="oms-worker2"
+  // The names are the ones a line sent over OTLP would get (docs/adr/0026)
+  stage.structured_metadata {
+    values = {
+      trace_id      = "",
+      span_id       = "",
+      correlationId = "",
+      context       = "",
+      k8s_pod_name  = "",
+      k8s_node_name = "",
+    }
+  }
+
+  // the one label left is `service_name`
+  stage.label_keep {
+    values = ["service_name"]
+  }
+
+  forward_to = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

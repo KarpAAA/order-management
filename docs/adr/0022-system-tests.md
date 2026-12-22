@@ -73,7 +73,7 @@ other vocabularies), and the test of the whole is a level above it.
 
 - A new way for an order to end, or a new service on its path, is a scenario here. A new
   rule of one service is not.
-- A new consumer queue is a line in `CONSUMED_QUEUES` (`test/setup/global.ts`): without it
+- (Until ADR 0032, which waits for `healthy` instead.) A new consumer queue is a line in `CONSUMED_QUEUES` (`test/setup/global.ts`): without it
   the run may start before that service listens.
 - The suite spends the seeded stock (the last unit of product 18) and reads the mailbox of
   a seeded user: it cannot run twice on one stack, and not in parallel with itself.

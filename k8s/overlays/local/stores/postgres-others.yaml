@@ -1,0 +1,89 @@
+# The databases of the other three services, a server each (docs/adr/0012, 0016, 0019). One
+# instance: with its node away the service waits, its messages wait in the broker and the saga
+# goes by its timeouts (docs/adr/0034).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-payments
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  bootstrap:
+    initdb:
+      database: payments
+      owner: payments
+      secret: { name: postgres-payments-owner }
+  storage: { storageClass: standard, size: 1Gi }
+  postgresql:
+    parameters: { shared_buffers: 32MB }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: postgres-payments-app
+spec:
+  cluster: { name: postgres-payments }
+  name: payments_app
+  login: true
+  passwordSecret: { name: postgres-payments-app-role }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-inventory
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  bootstrap:
+    initdb:
+      database: inventory
+      owner: inventory
+      secret: { name: postgres-inventory-owner }
+  storage: { storageClass: standard, size: 1Gi }
+  postgresql:
+    parameters: { shared_buffers: 32MB }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: postgres-inventory-app
+spec:
+  cluster: { name: postgres-inventory }
+  name: inventory_app
+  login: true
+  passwordSecret: { name: postgres-inventory-app-role }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres-notifications
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  bootstrap:
+    initdb:
+      database: notifications
+      owner: notifications
+      secret: { name: postgres-notifications-owner }
+  storage: { storageClass: standard, size: 1Gi }
+  postgresql:
+    parameters: { shared_buffers: 32MB }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: postgres-notifications-app
+spec:
+  cluster: { name: postgres-notifications }
+  name: notifications_app
+  login: true
+  passwordSecret: { name: postgres-notifications-app-role }

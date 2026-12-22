@@ -22,6 +22,11 @@ describe('validateEnv: safe defaults (ops/config-env.md §1)', () => {
     expect(() => validateEnv({ ...minimal, NODE_ENV: undefined })).toThrow(/NODE_ENV/);
   });
 
+  it('believes no proxy unless told how many there are', () => {
+    expect(validateEnv(minimal).TRUST_PROXY_HOPS).toBe(0);
+    expect(() => validateEnv({ ...minimal, TRUST_PROXY_HOPS: 'true' })).toThrow(/TRUST_PROXY_HOPS/);
+  });
+
   it('keeps Swagger and bull-board off unless enabled', () => {
     const env = validateEnv(minimal);
     expect(env.SWAGGER_ENABLED).toBe(false);

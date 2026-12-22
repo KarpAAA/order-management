@@ -1,0 +1,34 @@
+# The queues, the broker consumers and the relay of the outbox: the image of the api, another
+# entrypoint. A Deployment of its own: it is scaled, updated and limited by itself.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: worker
+    spec:
+      containers:
+        - name: app
+          image: oms-api
+          # `args` is the CMD of the image; `command` would be its ENTRYPOINT
+          args:
+            - node
+            - --require
+            - ./dist/instrumentation.js
+            - dist/entrypoints/main.worker.js
+          envFrom:
+            - configMapRef: { name: common-config }
+            - configMapRef: { name: api-config }
+            - secretRef: { name: api-secrets }
+          ports:
+            - { name: health, containerPort: 3100 }
+            - { name: metrics, containerPort: 9464 }
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { memory: 384Mi }

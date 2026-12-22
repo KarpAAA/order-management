@@ -7,7 +7,7 @@ import { outboxConfig, type OutboxConfig } from '@config/configuration';
 import { UnroutableMessageError } from './unroutable-message.error';
 
 import type { OutboxPublisher, OutboxRecord } from './outbox-publisher.port';
-import type { OnModuleDestroy } from '@nestjs/common';
+import type { OnApplicationShutdown } from '@nestjs/common';
 import type { Channel, ConsumeMessage } from 'amqplib';
 
 // amqp-connection-manager is the library's dependency, not ours: its type comes through it
@@ -30,7 +30,7 @@ const correlationOf = (payload: unknown): string | undefined => {
  *    not a loss, and is not mandatory.
  */
 @Injectable()
-export class RabbitOutboxPublisher implements OutboxPublisher, OnModuleDestroy {
+export class RabbitOutboxPublisher implements OutboxPublisher, OnApplicationShutdown {
   private readonly channel: ChannelWrapper;
   /** Ids the broker handed back. A return arrives before the confirm of the same message. */
   private readonly returned = new Set<string>();
@@ -65,7 +65,7 @@ export class RabbitOutboxPublisher implements OutboxPublisher, OnModuleDestroy {
     }
   }
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     await this.channel.close();
   }
 }

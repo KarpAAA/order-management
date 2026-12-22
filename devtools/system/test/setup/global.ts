@@ -22,20 +22,6 @@ const COMPOSE = [
   ...['--profile', 'app'],
 ];
 
-/**
- * A queue per consumer of the system. An event needs no subscriber (docs/adr/0014): one
- * published before notifications has bound its queue is a mail nobody writes. The services
- * have no health endpoint yet (Step 4), so the broker is asked who listens.
- */
-const CONSUMED_QUEUES = [
-  'api.inventory-events',
-  'api.payment-events',
-  'api.saga-timeouts',
-  'inventory.commands',
-  'payments.commands',
-  'notifications.order-events',
-];
-
 const say = (message: string): void => {
   process.stdout.write(`[system] ${message}\n`);
 };
@@ -72,33 +58,18 @@ const answers = async (url: string): Promise<boolean> => {
   }
 };
 
-/** The queues that have a consumer, as the broker lists them. */
-function listenedQueues(): string[] {
-  const rows = composeOutput([
-    ...['exec', '-T', 'rabbitmq'],
-    ...['rabbitmqctl', '-q', 'list_queues', 'name', 'consumers'],
-  ]);
-  return rows
-    .split('\n')
-    .map((row) => row.trim().split(/\s+/))
-    .filter(([, consumers]) => Number(consumers) > 0)
-    .map(([name]) => name ?? '');
-}
-
+/**
+ * What `up --wait` does not know. The services say themselves when they are ready: with a
+ * consumer on every queue of theirs, without which an event published now would be a mail
+ * nobody writes (docs/adr/0014, 0032).
+ */
 async function ready(): Promise<void> {
   const wait = { timeoutMs: 120_000, intervalMs: 500 };
-  // the api has no healthcheck: its OpenAPI document is served once it listens
-  await eventually(() => answers(`${stack.api}/docs-json`), Boolean, { ...wait, what: 'the api' });
   await eventually(() => answers(`${stack.psp}/admin/stats`), Boolean, {
     ...wait,
     what: 'the provider',
   });
   await eventually(() => answers(`${stack.mailpit}/readyz`), Boolean, { ...wait, what: 'Mailpit' });
-  await eventually(
-    () => Promise.resolve(listenedQueues()),
-    (listened) => CONSUMED_QUEUES.every((queue) => listened.includes(queue)),
-    { ...wait, what: `a consumer on each of ${CONSUMED_QUEUES.join(', ')}` },
-  );
 }
 
 export default async function setup(): Promise<() => void> {

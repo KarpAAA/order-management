@@ -1,0 +1,36 @@
+# The broker (docs/adr/0011…0014, 0034): three nodes that choose the leader of a queue among
+# themselves. The operator makes a StatefulSet of it, and a Service `rabbitmq` that leads to any
+# node: a node sends a client on to the leader of its queue.
+apiVersion: rabbitmq.com/v1beta1
+kind: RabbitmqCluster
+metadata:
+  name: rabbitmq
+spec:
+  # a message is taken when two of three have it on disk; one node may be away
+  replicas: 3
+  image: rabbitmq:4.3.4-management
+  persistence: { storageClassName: standard, storage: 1Gi }
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }
+  # before it stops a node waits until the queues do without it. A week by default: a stop is
+  # then for a person to force
+  terminationGracePeriodSeconds: 120
+  affinity:
+    # two nodes on one machine would be lost together, and with them the majority
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: rabbitmq
+  rabbitmq:
+    additionalPlugins:
+      # "Move messages" of the management UI (docs/adr/0013)
+      - rabbitmq_shovel
+      - rabbitmq_shovel_management
+    # dev-only, as every password of this overlay. Set and not generated: a process reads its
+    # address with its password from its own secrets, as it does for the databases
+    additionalConfig: |
+      default_user = oms
+      default_pass = oms

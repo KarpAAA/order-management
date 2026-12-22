@@ -7,11 +7,11 @@ import { silentMetrics } from '@shared/observability/silent-metrics';
 import { PrismaClient } from './generated/prisma/client';
 import { MeasuredPrismaPg, measurePool } from './pool.metrics';
 
-import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 
 /** The single PrismaClient of the process, connected as the application role. */
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnApplicationShutdown {
   constructor(
     @Inject(databaseConfig.KEY) config: DatabaseConfig,
     // left out by a test that builds the client by hand
@@ -30,7 +30,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$connect();
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** Last: what is being ended still writes (docs/adr/0032). */
+  async onApplicationShutdown(): Promise<void> {
     await this.$disconnect();
   }
 }

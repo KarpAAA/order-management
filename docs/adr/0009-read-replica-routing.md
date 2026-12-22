@@ -1,6 +1,6 @@
 # 0009 — Read replica: routing by request, read-your-writes by WAL position
 
-Date: 2026-10-02 Status: accepted
+Date: 2026-10-02 Status: accepted; the check before a read is changed by ADR 0033
 
 ## Context
 

@@ -122,10 +122,11 @@ orders_placed_total{process="api"} 40
 - **No `db_query_duration_seconds`** (`ops/observability.md` §1): the spans of `pg` say
   where the time of one request went; a histogram per model and action is not built.
 - **`postgres-exporter` connects as the owner** of each dev database: the stack has no
-  monitoring role. A deploy gives it a member of `pg_monitor`.
-- **No exporter for PgBouncer and Redis.**
+  monitoring role. A deploy gives it a member of `pg_monitor`. (Closed for the cluster: the exporter of
+  CloudNativePG is one, ADR 0038.)
+- **No exporter for PgBouncer and Redis.** (PgBouncer is read in the cluster: ADR 0038.)
 - **The targets of the way the services are not run are down** (`up == 0`), in one job.
-  Step 5 discovers its targets.
+  Step 5 discovers its targets. (Closed for the cluster: ADR 0038.)
 - **Consumer lag of Kafka**: with 3.8.
 
 ## What 4.6 starts from

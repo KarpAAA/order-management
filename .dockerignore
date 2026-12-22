@@ -8,6 +8,8 @@
 .idea
 .claude
 docs
+# the manifests, and the secrets of the local cluster beside them
+k8s
 # local tool output: busts the build cache, never needed in the image
 **/reports
 **/.stryker-tmp

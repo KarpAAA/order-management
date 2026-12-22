@@ -57,7 +57,7 @@ async function commitOnPrimary(owner: Client): Promise<string> {
   return rows[0]?.lsn ?? '';
 }
 
-/** The check of ReadYourWrites.replicaIsCurrentFor, as the application role. */
+/** The check of a read that waits for a position (tenant-scope.extension.ts), as the application role. */
 async function replayed(replica: Client, lsn: string): Promise<boolean> {
   const { rows } = await replica.query<{ replayed: boolean }>(
     'SELECT pg_last_wal_replay_lsn() >= $1::pg_lsn AS replayed',

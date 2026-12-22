@@ -1,0 +1,10 @@
+# A node that is emptied on purpose takes one copy of payments at a time (docs/adr/0037). A process
+# of one copy has none: it would allow that one to leave anyway, or forbid a drain for good.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payments
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: payments }

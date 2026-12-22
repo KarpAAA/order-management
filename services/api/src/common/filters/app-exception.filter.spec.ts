@@ -40,7 +40,7 @@ describe('AppExceptionFilter logging (http/error-handling.md §2, ops/security.m
   function caught(err: unknown) {
     const logger = new RecordingLogger();
     const { host, status } = hostFor();
-    new AppExceptionFilter(logger).catch(err, host);
+    new AppExceptionFilter(logger, { translate: (same) => same }).catch(err, host);
     // without the name of the class, which every line of the filter carries
     const fields = (level: 'warn' | 'error') =>
       logger

@@ -1,0 +1,28 @@
+# The one address the processes know for their traces (docs/adr/0024, 0038). It takes nothing else
+# in the cluster: the log lines are read from the nodes by Alloy, the metrics by Prometheus.
+receivers:
+  otlp:
+    protocols:
+      http: { endpoint: 0.0.0.0:4318 }
+processors:
+  # refuses spans before the limit of the container is reached: the SDK of a process drops them,
+  # and the process works on
+  memory_limiter: { check_interval: 1s, limit_percentage: 75, spike_limit_percentage: 20 }
+  batch: {}
+exporters:
+  # a Tempo that is away is asked again for five minutes; what does not fit the queue is dropped
+  otlp_http/tempo:
+    endpoint: http://tempo:4318
+extensions:
+  health_check: { endpoint: 0.0.0.0:13133 }
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      readers:
+        - pull: { exporter: { prometheus: { host: 0.0.0.0, port: 8888 } } }
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/tempo]

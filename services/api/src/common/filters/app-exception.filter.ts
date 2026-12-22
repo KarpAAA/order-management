@@ -7,6 +7,7 @@ import {
   InvalidStateError,
   NotFoundError,
 } from '@shared/errors/domain-error';
+import { ERROR_TRANSLATOR, type ErrorTranslator } from '@shared/errors/error-translator';
 import { ForbiddenError } from '@shared/errors/forbidden-error';
 import { IdempotencyKeyInProgressError } from '@shared/errors/idempotency-key.error';
 import { InfrastructureError } from '@shared/errors/infrastructure-error';
@@ -57,11 +58,15 @@ const domain = (status: number, err: DomainError): Mapped => ({
 export class AppExceptionFilter implements ExceptionFilter {
   private readonly log: Logger;
 
-  constructor(@Inject(LOGGER) logger: Logger) {
+  constructor(
+    @Inject(LOGGER) logger: Logger,
+    @Inject(ERROR_TRANSLATOR) private readonly translator: ErrorTranslator,
+  ) {
     this.log = logger.child({ context: AppExceptionFilter.name });
   }
 
-  catch(err: unknown, host: ArgumentsHost): void {
+  catch(caught: unknown, host: ArgumentsHost): void {
+    const err = this.translator.translate(caught);
     const http = host.switchToHttp();
     const res = http.getResponse<Response>();
     const { status, body, headers } = this.map(err);

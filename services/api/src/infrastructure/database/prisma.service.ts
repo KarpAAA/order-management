@@ -9,7 +9,7 @@ import { PrismaClient } from './generated/prisma/client';
 import { MeasuredPrismaPg, measurePool } from './pool.metrics';
 
 import type { Prisma } from './generated/prisma/client';
-import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import type { OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 
 /**
  * The single PrismaClient of the process, WITHOUT tenant scoping. Modules never inject it
@@ -19,7 +19,7 @@ import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
  * through this client with no context returns nothing.
  */
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnApplicationShutdown {
   constructor(
     @Inject(databaseConfig.KEY) config: DatabaseConfig,
     @Inject(LOGGER) logger: Logger,
@@ -52,7 +52,8 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$connect();
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /** Last: what is being ended still writes (docs/adr/0032). */
+  async onApplicationShutdown(): Promise<void> {
     await this.$disconnect();
   }
 

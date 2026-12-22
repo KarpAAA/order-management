@@ -2,13 +2,15 @@
 // entrypoint without starting it. A @Processor or a class with a @RabbitSubscribe method that
 // reaches the api graph makes every api replica a consumer; a controller in the worker graph serves nothing. The lint rules
 // catch the imports; this checks where the classes actually end up registered.
-import { RABBIT_HANDLER } from '@golevelup/nestjs-rabbitmq';
+import { AmqpConnection, RABBIT_HANDLER } from '@golevelup/nestjs-rabbitmq';
 import { MODULE_METADATA } from '@nestjs/common/constants';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 // relative: entrypoints have no alias, and test/ reaches them only here
 import { ApiModule } from '../../src/entrypoints/api.module';
 import { WorkerModule } from '../../src/entrypoints/worker.module';
+import { HealthModule } from '../../src/infrastructure/health/health.module';
+import { MessagingModule } from '../../src/infrastructure/messaging/messaging.module';
 import { Outbox } from '../../src/infrastructure/outbox/outbox';
 import { OutboxRelayRunner } from '../../src/infrastructure/outbox/outbox-relay.runner';
 
@@ -141,8 +143,13 @@ describe('api process', () => {
     expect(processorsOf(apiGraph)).toEqual([]);
   });
 
-  it('registers no broker consumer: it only publishes', () => {
+  it('registers no broker consumer', () => {
     expect(subscribersOf(apiGraph)).toEqual([]);
+  });
+
+  it('has no connection to the broker: what it sends is a row of the outbox (HLT-010)', () => {
+    expect(apiGraph.map((node) => node.name)).not.toContain(MessagingModule.name);
+    expect(metadata(MODULE_METADATA.EXPORTS, MessagingModule)).toContain(AmqpConnection);
   });
 
   it('writes to the outbox and never relays it: the relay starts on its own', () => {
@@ -150,10 +157,10 @@ describe('api process', () => {
     expect(providersOf(apiGraph)).not.toContain(OutboxRelayRunner.name);
   });
 
-  it('declares controllers only in *HttpModule', () => {
-    expect(declaredOutside(apiGraph, 'HttpModule', (node) => node.controllers.length > 0)).toEqual(
-      [],
-    );
+  it('declares controllers only in *HttpModule, and the probes', () => {
+    expect(declaredOutside(apiGraph, 'HttpModule', (node) => node.controllers.length > 0)).toEqual([
+      HealthModule.name,
+    ]);
   });
 
   it('serves the controllers of every module (the walk is not vacuous)', () => {
@@ -164,8 +171,8 @@ describe('api process', () => {
 });
 
 describe('worker process', () => {
-  it('serves no HTTP', () => {
-    expect(controllersOf(workerGraph)).toEqual([]);
+  it('serves its probes over HTTP and nothing else', () => {
+    expect(controllersOf(workerGraph)).toEqual(['HealthController']);
   });
 
   it('declares @Processor classes only in *WorkerModule', () => {
@@ -192,6 +199,10 @@ describe('worker process', () => {
       'PaymentEventsConsumer',
       'SagaTimeoutsConsumer',
     ]);
+  });
+
+  it('is connected to the broker', () => {
+    expect(workerGraph.map((node) => node.name)).toContain(MessagingModule.name);
   });
 
   it('runs the relay of the outbox', () => {

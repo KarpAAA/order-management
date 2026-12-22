@@ -8,6 +8,7 @@ import { Clock, SystemClock } from '@shared/domain/clock';
 import { DatabaseModule } from './database/database.module';
 import { createTransactionalAdapter } from './database/transactional.adapter';
 import { InboxModule } from './inbox/inbox.module';
+import { LifecycleModule } from './lifecycle/lifecycle.module';
 import { LoggerModule } from './logger/logger.module';
 import { MessagingModule } from './messaging/messaging.module';
 import { ObservabilityModule } from './observability/observability.module';
@@ -22,6 +23,7 @@ import { OutboxModule } from './outbox/outbox.module';
   imports: [
     ConfigModule,
     LoggerModule,
+    LifecycleModule,
     ObservabilityModule,
     DatabaseModule,
     ClsModule.forRoot({

@@ -2,6 +2,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 
 import type { Metrics } from '@shared/observability/metrics';
 
+import { CONNECT_TIMEOUT_MS, limitSilence } from './pool.limits';
+
 import type { Pool, PoolConfig } from 'pg';
 
 /** What a pool tells about itself; `pg.Pool` has all three. */
@@ -41,7 +43,8 @@ export function measurePool(
 }
 
 /**
- * The adapter of Prisma, which also says which pool it made. The pool stays the adapter's:
+ * The adapter of Prisma, which also says which pool it made, and limits how long a connection
+ * of it may be silent (pool.limits.ts). The pool stays the adapter's:
  * it creates it when the client connects and ends it when the client disconnects, as it
  * always did. Handing the adapter a pool of ours would make its life ours too; this only
  * reads it.
@@ -51,12 +54,14 @@ export class MeasuredPrismaPg extends PrismaPg {
     config: PoolConfig,
     private readonly made: (pool: PoolCounts) => void,
   ) {
-    super(config);
+    super({ connectionTimeoutMillis: CONNECT_TIMEOUT_MS, ...config });
   }
 
   override async connect(): ReturnType<PrismaPg['connect']> {
     const adapter = await super.connect();
-    this.made(adapter.underlyingDriver());
+    const pool = adapter.underlyingDriver();
+    limitSilence(pool);
+    this.made(pool);
     return adapter;
   }
 }

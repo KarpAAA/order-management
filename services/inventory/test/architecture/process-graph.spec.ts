@@ -103,8 +103,10 @@ beforeAll(async () => {
 });
 
 describe('worker process', () => {
-  it('serves no HTTP', () => {
-    expect(graph.flatMap((node) => node.controllers)).toEqual([]);
+  it('serves its probes over HTTP and nothing else', () => {
+    expect(graph.flatMap((node) => node.controllers.map((ctor) => ctor.name))).toEqual([
+      'HealthController',
+    ]);
   });
 
   it('declares broker consumers only in *WorkerModule', () => {

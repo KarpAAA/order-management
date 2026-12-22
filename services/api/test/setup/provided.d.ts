@@ -15,5 +15,8 @@ declare module 'vitest' {
     pgBouncerUrl: string;
     /** A hot standby of the same server, on its maintenance database, as the superuser. */
     pgReplicaUrl: string;
+    /** A second standby, and a pooler with both behind one address, as the application role. */
+    pgSecondReplicaUrl: string;
+    pgReplicaPoolerUrl: string;
   }
 }

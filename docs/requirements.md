@@ -225,6 +225,15 @@ unique key (409), and `cancel`, `fulfill`, `archive` and `PATCH` by `version` an
 | AUTH-006 | Every non-public route without a token, with a malformed, wrongly signed or expired token → `401 UNAUTHORIZED`.                                  | `api` |
 | AUTH-007 | `GET /me` → the user (`id`, `email`, `createdAt`) and all memberships (`workspaceId`, `workspaceName`, `workspaceSlug`, `role`).                 | `api` |
 
+## NET: the address of a caller (Step 5.4)
+
+What stands in front of the api writes `X-Forwarded-For` (`docs/adr/0031-inbound-traffic.md`).
+
+| ID      | Requirement                                                                                                                                   | Level |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| NET-001 | With one trusted proxy the address a refused login is logged with is the one that proxy wrote; what the caller put before it is not believed. | `api` |
+| NET-002 | With no trusted proxy it is the address of the connection, and the header is not read.                                                        | `api` |
+
 ## TEN: tenancy and isolation
 
 | Id      | Requirement                                                                                                                                                                                                                    | Level       |
@@ -291,6 +300,18 @@ unique key (409), and `cancel`, `fulfill`, `archive` and `PATCH` by `version` an
 | VAL-004 | Responses match their documented schema: all declared fields present, `null` where absent; dates ISO-8601 UTC.                                                           | `api` |
 | VAL-005 | `Location` header on every 201 (new resource) and 202 (the order).                                                                                                       | `api` |
 
+## ERR: the database is away (Step 5.5)
+
+A failover takes seconds (ADR 0034). A client that is told so comes back, with the same
+`Idempotency-Key`: a commit that was under way may have gone through.
+
+| Id      | Requirement                                                                                                                                                                                                    | Level        |
+| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| ERR-001 | A request that meets a database that is away, or a server that stopped being the primary, is a 503 `DATABASE_UNAVAILABLE` with `Retry-After`, wherever in the request it happened, and one `error` line.       | `unit + api` |
+| ERR-002 | An error that asking again does not repair stays what it was.                                                                                                                                                  | `unit`       |
+| ERR-003 | A statement that got no answer for 15 s ends its connection, so that its place in the pool is free; a transaction that pauses is left alone. A connection that does not open in 3 s is given up.               | `int`        |
+| ERR-004 | A request, a message and a job hold one connection of the pool at a time: a read inside a transaction is a read of that transaction. With a pool of one, orders are created, placed and paid, several at once. | `unit + api` |
+
 ## OPS: order history partitions (Step 2.3)
 
 `order_events` is partitioned by month on `created_at` (UTC). The worker job
@@ -308,7 +329,7 @@ unique key (409), and `cancel`, `fulfill`, `archive` and `PATCH` by `version` an
 ## RPL: read replica and read-your-writes (Step 2.8)
 
 With `DATABASE_REPLICA_URL` set, reads are routed between the primary and an asynchronous
-streaming replica (`docs/adr/0009-read-replica-routing.md`). "Behind" below means the replica
+streaming replica (`docs/adr/0009-read-replica-routing.md`, 0033). "Behind" below means the replica
 has not replayed a commit of the primary yet.
 
 | Id      | Requirement                                                                                                                                                                                                                                           | Level        |
@@ -318,7 +339,8 @@ has not replayed a commit of the primary yet.
 | RPL-003 | A mutating request reads the primary: an order snapshots the price the primary has, whatever the replica still shows.                                                                                                                                 | `api`        |
 | RPL-004 | `GET /me` answers for a user who registered and logged in while the replica was behind.                                                                                                                                                               | `api`        |
 | RPL-005 | Through the replica a tenant still gets only its rows, and the application role sees no tenant row without a tenant.                                                                                                                                  | `api`        |
-| RPL-006 | The position of the primary unreadable → the writer reads the primary until the marker expires. Redis not answering → the read goes to the replica; the replica not answering the position check → to the primary; a write never fails on its marker. | `unit`       |
+| RPL-006 | The position of the primary unreadable → the writer reads the primary until the marker expires. Redis not answering → the read goes to the replica; the replica not answering the position check → to the primary; a write never fails on its marker. | `unit + api` |
+| RPL-007 | With several replicas behind one address a writer sees their writes on every read, whichever of them is behind.                                                                                                                                       | `api`        |
 
 ## CCH: catalog cache (Step 2.9)
 
@@ -333,6 +355,7 @@ has not replayed a commit of the primary yet.
 | CCH-004 | Callers that miss the same key together cause one database read, across processes too; a lock is released by its holder only, and a lock nobody releases delays a read and never blocks it.    | `unit + int` |
 | CCH-005 | Redis not answering: the read is served from the database and a write succeeds; nothing fails on the cache.                                                                                    | `unit`       |
 | CCH-006 | The cache is filled from the primary: after a change, a user whose other reads still come from a replica that is behind gets the new product, and keeps getting it.                            | `unit + api` |
+| CCH-007 | A connection to Redis that went silent is given up within seconds and another is opened; meanwhile a command fails after 500 ms.                                                               | `int`        |
 
 ## OBX: transactional outbox (Step 3.4)
 
@@ -576,6 +599,41 @@ with the provider stopped (ADR 0028).
 | SLO-004 | No attempt ended in the window: the ratio has no value.                                                              | `rules` |
 | SLO-005 | One attempt in a hundred fails on a timeout: the ratio is the objective, and the budget is spent to the end exactly. | `rules` |
 | SLO-006 | The latency is the 95th percentile of `POST …/place` alone.                                                          | `rules` |
+
+## HLT: probes and the end of a process (Step 5.3)
+
+Every process says when it can work, and ends what it has begun when it is told to stop
+(`docs/adr/0032-probes-and-graceful-shutdown.md`). The rolling update itself was measured by hand
+(ADR 0032). The lifecycle and the readiness are copies in the four services: HLT-001…005 and
+HLT-020…026 run in each of them.
+
+| ID      | Requirement                                                                                                                | Level                                                       |
+| ------- | -------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| HLT-001 | A process is ready when everything it needs answers.                                                                       | `unit`                                                      |
+| HLT-002 | It is not when one does not: the answer names which, and not why.                                                          | `unit`                                                      |
+| HLT-003 | A check that does not answer in 2 s has failed.                                                                            | `unit`                                                      |
+| HLT-004 | A process that was told to stop is not ready, whatever answers.                                                            | `unit`                                                      |
+| HLT-005 | A change of readiness is one line in the log, not one per probe.                                                           | `unit`                                                      |
+| HLT-010 | The api process has no connection to the broker; the worker has.                                                           | `unit`                                                      |
+| HLT-011 | The probes answer with no token and no version; the api checks its database only.                                          | `api`, `payments api`, `inventory api`, `notifications api` |
+| HLT-012 | A probe leaves no line in the log and no observation.                                                                      | `api`                                                       |
+| HLT-013 | With its database away a process is alive and not ready, and no error is logged for it.                                    | `api`, `payments api`, `inventory api`, `notifications api` |
+| HLT-014 | Told to stop, a process is alive and not ready.                                                                            | `api`, `payments api`, `inventory api`, `notifications api` |
+| HLT-015 | The worker checks its database, Redis and its consumers, and serves its probes only.                                       | `api`                                                       |
+| HLT-016 | The other services serve their probes and nothing else.                                                                    | `payments api`, `inventory api`, `notifications api`        |
+| HLT-020 | On SIGTERM and SIGINT: not ready, the application closes, the telemetry is sent, exit 0.                                   | `unit`                                                      |
+| HLT-021 | The application is waited for as long as the drain may take.                                                               | `unit`                                                      |
+| HLT-022 | After that the process says so and exits 1, its telemetry sent.                                                            | `unit`                                                      |
+| HLT-023 | An application that fails to close is an error in the log and exit 1.                                                      | `unit`                                                      |
+| HLT-024 | A Collector that is away does not hold the exit.                                                                           | `unit`                                                      |
+| HLT-025 | Told to stop while it boots, the process exits at once.                                                                    | `unit`                                                      |
+| HLT-026 | Told more than once, it closes once.                                                                                       | `unit`                                                      |
+| HLT-030 | While the process stops every answer closes its connection, the ones it had begun too.                                     | `unit`                                                      |
+| HLT-031 | The HTTP server closes under a client that never stops asking.                                                             | `unit`                                                      |
+| HLT-040 | A charge under way at the stop ends, with its rows; its command is acknowledged and no connection to the database is left. | `payments api`                                              |
+| HLT-041 | A command that comes after the stop is not taken.                                                                          | `payments api`                                              |
+| HLT-042 | The service does not close before its work has ended.                                                                      | `payments api`                                              |
+| HLT-044 | Every BullMQ worker is closed and its job waited for; one that cannot be closed does not keep the others.                  | `unit`                                                      |
 
 ## SYS: the system as a whole (Step 3.13)
 

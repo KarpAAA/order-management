@@ -1,0 +1,89 @@
+# The way in (docs/adr/0031): Envoy Gateway reads these and runs the proxies; what goes where
+# is said by the HTTPRoute of each process (k8s/base/api/route.yaml).
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: oms
+spec:
+  gatewayClassName: envoy
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: public
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces: { from: Same }
+---
+# The proxies of that Gateway. They run beside their controller, in envoy-gateway-system.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: public
+  namespace: oms
+spec:
+  # A line for every request, taken to Loki as the lines of the processes are (docs/adr/0038).
+  # The one of a request no copy answered is in no other log. The names are the ones of our
+  # own lines; the path has no query: what a person searched for is not ours to keep
+  telemetry:
+    accessLog:
+      settings:
+        - format:
+            type: JSON
+            json:
+              time: '%START_TIME%'
+              msg: request
+              method: '%REQ(:METHOD)%'
+              path: '%PATH(NQ:ORIG_OR_PATH)%'
+              status: '%RESPONSE_CODE%'
+              durationMs: '%DURATION%'
+              # why Envoy answered by itself (UF: no connection, UH: no copy that works)
+              flags: '%RESPONSE_FLAGS%'
+              attempts: '%UPSTREAM_REQUEST_ATTEMPT_COUNT%'
+              # the copy that was asked
+              upstream: '%UPSTREAM_HOST%'
+              correlationId: '%RESP(X-CORRELATION-ID)%'
+          sinks:
+            - type: File
+              file: { path: /dev/stdout }
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        # every request comes through here: one proxy would be one point to lose
+        replicas: 2
+        # two proxies on one node are lost with it; a node that is gone is left as our
+        # processes leave it (docs/adr/0037)
+        pod:
+          topologySpreadConstraints:
+            - topologyKey: kubernetes.io/hostname
+              maxSkew: 1
+              whenUnsatisfiable: DoNotSchedule
+              nodeTaintsPolicy: Honor
+              labelSelector:
+                matchLabels: { gateway.envoyproxy.io/owning-gateway-name: public }
+              matchLabelKeys: [pod-template-hash]
+          tolerations:
+            - key: node.kubernetes.io/unreachable
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 30
+            - key: node.kubernetes.io/not-ready
+              operator: Exists
+              effect: NoExecute
+              tolerationSeconds: 30
+        container:
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
