@@ -110,7 +110,7 @@ received NaN`. The api does: its own `API_PORT` covers the one of Kubernetes.
 - **No probes and no graceful shutdown**: a pod is Ready when its process has started, not
   when it listens, and a stop cuts what is under way. (Closed: ADR 0032.)
 - **Nothing reads the logs and the metrics of the pods**: `alloy` and Prometheus know
-  compose. Traces arrive (5.8).
+  compose. Traces arrive (5.8). (Closed: ADR 0038.)
 - **The circuit breaker of the PSP is in the memory of a process**, and payments has two
   copies now: each finds out by itself that the provider is down.
 - **`kubectl port-forward` is the only way in**, and it holds one pod. (Closed: ADR 0031.)

@@ -77,7 +77,7 @@ out by it either. Something that reads HTTP has to stand in front.
 - No TLS: a listener with a certificate is not needed to see the mechanism.
 - The address in the log is the load balancer's. A real one keeps the address of the client, or
   sends it by the PROXY protocol.
-- The metrics and the access log of Envoy are read by nobody (5.8).
+- The metrics and the access log of Envoy are read by nobody (5.8). (Closed: ADR 0038.)
 
 ## What 5.3 starts from
 

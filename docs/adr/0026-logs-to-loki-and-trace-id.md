@@ -122,7 +122,8 @@ returns the lines of a service for that trace.
 - **`fake-psp` has no SDK**: its lines are collected and carry the correlation id only.
 - **The click in Grafana was not automated**: the data on both sides and the two queries of
   the links were checked through the API; nothing in a test opens Explore.
-- **No retention, no limits**: a `debug` level under `pnpm dev` goes to Loki as it is.
+- **No retention, no limits**: a `debug` level under `pnpm dev` goes to Loki as it is. (Closed
+  for the cluster: ADR 0038.)
 - **A line is lost with the Collector away** (the batch of the SDK is dropped after its
   retries); in a container the agent waits and sends later.
 

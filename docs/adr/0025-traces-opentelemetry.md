@@ -112,7 +112,8 @@ worker   process api.saga-timeouts
 - **No manual span for a step of the saga**, and no Kafka: second pass of the roadmap.
 - **A trace id is on no log line**: 4.4.
 - **The resource of a span names the host and the command line** (the default detectors of
-  the SDK). Fine on a developer machine; a deploy chooses its detectors.
+  the SDK). Fine on a developer machine; a deploy chooses its detectors. (In the cluster it names the
+  pod and the node too: ADR 0038.)
 - **A message parked in a dead-letter queue keeps its `traceparent`**: put back days later,
   it continues a trace that Tempo may have dropped.
 

@@ -84,7 +84,8 @@ api, worker, payments, inventory, notifications        (nothing sent yet)
 
 - **Nothing is sent**: the stores are empty. Traces 4.3, logs 4.4, metrics 4.5.
 - **Not a production stack**: one instance of everything on a local disk, no retention set,
-  no login. The container down means no signal at all, Grafana included.
+  no login. The container down means no signal at all, Grafana included. (In the cluster: a
+  component each, with a retention, ADR 0038.)
 - **Nothing of Grafana is in the repository**: a dashboard or an alert made in the UI lives
   in the volume only. 4.5 and 4.6 provision theirs from files.
 - **The containers of the `app` profile do not know the Collector**: no `OTEL_*` setting and
