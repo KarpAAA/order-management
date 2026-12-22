@@ -433,15 +433,15 @@ kubectl --context kind-oms get nodes
 k9s --context kind-oms
 ```
 
-**Deploy.** The processes and their stores run in the cluster (ADR 0030, 0034); Mailpit,
-`fake-psp` and Grafana stay in compose. The cluster has data of its own, but it shares the
+**Deploy.** The processes and their stores run in the cluster (ADR 0030, 0034); Mailpit
+and `fake-psp` stay in compose. The cluster has data of its own, but it shares the
 provider and the mail server with `pnpm dev` and the `app` profile, and there is no memory for
 both: stop those first.
 
 ```cmd
-pnpm k8s:infra     & rem mailpit, lgtm and fake-psp: what the cluster still takes from compose
+pnpm k8s:infra     & rem mailpit and fake-psp: what the cluster still takes from compose
 pnpm k8s:up
-pnpm k8s:deploy    & rem images, the stores (waited for), the migrations, the processes, the address of the API
+pnpm k8s:deploy    & rem images, the observability stack, the stores (waited for), the migrations, the processes, the address of the API
 pnpm k8s:seed      & rem once: the stores of the cluster start empty, this is the data of the seeds
 kubectl --context kind-oms -n oms get pods -o wide
 pnpm k8s:url       & rem the address again: the port is another after every k8s:stop
@@ -493,6 +493,21 @@ pnpm k8s:load                      & rem 40 requests a second: their answers, an
 pnpm k8s:load -- --restart         & rem the same while every pod of the api is replaced
 ```
 
+**Observability** (ADR 0038, in `k8s/overlays/local/observability`). `pnpm k8s:grafana` opens the
+Grafana of the cluster on http://localhost:3001 for as long as it runs; stop the one of compose
+first (`docker compose stop lgtm`), it has the same port. The dashboards are the ones of compose,
+and `OMS · Kubernetes`: the copies and their nodes, what each takes, the way in.
+
+```
+{service_name=~"oms-.+"} | correlationId="<x-correlation-id of the answer>"    Loki: one request, all pods
+{service_name="oms-api"} | k8s_node_name="oms-worker2"                         Loki: the api of one node
+{service_name="oms-gateway"} | json | status >= 500                            Loki: what Envoy answered
+{resource.k8s.pod.name="worker-…"}                                             Tempo: the traces of a pod
+```
+
+A line of a pod is in Loki a few seconds after it was written, and a new pod is in Prometheus
+within half a minute, by itself. Lines and traces are kept for 7 days, metrics for 35.
+
 **Probes and the end of a process** (ADR 0032). To see them:
 
 ```cmd
@@ -510,8 +525,9 @@ them, outside git, copied from their `.example` when missing. A pod that does no
 `kubectl describe pod` when its container has not started, `kubectl logs --previous` when it
 has and died.
 
-**Memory.** The cluster with its stores and processes takes about 4.5 GB, Grafana and the
-stand-ins of compose 0.8 GB more, and building the images more for a while: 8 GB for WSL. When WSL has too little: `.wslconfig` is one file for the whole machine, so a switch sets it while you work
+**Memory.** The cluster with everything in it takes about 6 GB, 0.9 of it the observability stack,
+half a gigabyte more under load, and building the images more for a while: 8 GB for WSL. When WSL
+has too little: `.wslconfig` is one file for the whole machine, so a switch sets it while you work
 here and puts it back:
 
 ```cmd

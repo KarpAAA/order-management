@@ -111,9 +111,9 @@ message (ADR 0012); **BullMQ** for jobs inside one service; **PostgreSQL** datab
   too (ADR 0034): the database of the api is three instances of CloudNativePG, a primary and
   two replicas on three nodes, with synchronous replication to one of them, and PgBouncer in
   front of each kind; the three other databases one instance each, Redis a StatefulSet of one,
-  RabbitMQ three nodes by its operator. The mail server, the provider and the observability
-  stack stay in compose, and a pod reaches them by the names compose gives them (`ExternalName`
-  to the host). A transaction holds the one connection of its unit of work: a read inside it
+  RabbitMQ three nodes by its operator. The mail server and the provider stay in compose,
+  and a pod reaches them by the names compose gives them (`ExternalName` to the host).
+  A transaction holds the one connection of its unit of work: a read inside it
   is a read of it (ADR 0035).
 - In the cluster the number of copies changes by itself (ADR 0036): the api by its CPU, two to
   four; payments and notifications by the length of their queue in RabbitMQ (KEDA), up to three.
@@ -158,6 +158,15 @@ message (ADR 0012); **BullMQ** for jobs inside one service; **PostgreSQL** datab
   sends its lines to the Collector itself (`OTEL_LOGS_EXPORTER=otlp`). Loki has one label,
   `service_name`, the `service.name` of the traces; the ids are structured metadata. Grafana
   joins a line to its trace by `trace_id`, and a span to its lines by both.
+- In the cluster the same signals go to a stack of its own, in the namespace `observability`
+  (ADR 0038): a component each instead of one container, read by the same dashboards, rules and
+  alert. An agent on every node reads the files the node keeps of the stdout of the pods;
+  Prometheus asks the API server which pods there are; a process sends its spans to the
+  Collector as before. Everything carries its pod and its node: a line and a metric get them from
+  who collects them, a span from its process, which is told by the pod. Prometheus also reads
+  the kubelets (CPU, memory), kube-state-metrics (copies, restarts, autoscalers), the operators'
+  exporters of the stores, and Envoy, whose access log is in Loki beside our lines. Metrics are
+  kept for 35 days, lines and traces for 7.
 
 ## 3. Modules and allowed dependencies
 
@@ -551,8 +560,7 @@ message is an error in the log; it is put back through the management UI ("Move 
 | notifications has no migration checker and no mutation run               | One migration, applied on an empty database by its e2e suite                                                                                                                                                                                                                                    | open: a checker like the one of the api                                                   |
 | No rate limiting                                                         | A noisy tenant is not limited; brute force on `/auth/login` is not throttled                                                                                                                                                                                                                    | deferred: roadmap 2.10, second pass                                                       |
 | An error body has no `correlationId`; `fake-psp` logs no trace           | The id of a refused request is in the header `x-correlation-id` only. `fake-psp` has no SDK: its lines carry the correlation id and no `traceId` (ADR 0026)                                                                                                                                     | open                                                                                      |
-| Nothing reads the logs and the metrics of the pods                       | `alloy` reads the containers of compose and Prometheus has static targets: in the cluster the dashboards see traces only (ADR 0030)                                                                                                                                                             | Step 5 (5.8)                                                                              |
-| The cluster reaches the host by a name of Docker Desktop                 | `host.docker.internal`, for Mailpit, `fake-psp` and `lgtm` only, does not exist for the nodes of kind on a Linux machine (ADR 0029)                                                                                                                                                             | open: Mailpit and `fake-psp` stay in compose, `lgtm` moves in with 5.8                    |
+| The cluster reaches the host by a name of Docker Desktop                 | `host.docker.internal`, for Mailpit and `fake-psp` only, does not exist for the nodes of kind on a Linux machine (ADR 0029)                                                                                                                                                                     | open: Mailpit and `fake-psp` stay in compose                                              |
 | The smaller stores have one copy each                                    | The databases of payments, inventory and notifications, Redis and the worker are one pod each: with their node they wait until Kubernetes starts them elsewhere, about a minute (ADR 0034)                                                                                                      | open: not in the roadmap                                                                  |
 | Nothing moves the copies back to a node that returns                     | After a node is gone and back, the copies stay where they were started; the spread is even again at the next rollout or scale (ADR 0037)                                                                                                                                                        | open: not in the roadmap (a descheduler)                                                  |
 | The controllers of one copy wait 300 s for their node                    | The operator and the admission of KEDA, metrics-server and the cainjector of cert-manager keep the defaults of their releases: while gone with a node, no autoscaler changes a number (ADR 0037)                                                                                                | open: not in the roadmap                                                                  |

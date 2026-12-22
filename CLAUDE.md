@@ -1,9 +1,10 @@
 # order-management
 
 Multi-tenant order management backend, built step by step as a learning project.
-Current step: **Step 5: Kubernetes**, 5.4 and 5.3 done (block B), 5.5 done (block V: the
-stores in the cluster, ADR 0034), 5.6 and 5.7 done (block Г: autoscaling, ADR 0036; placement
-over the nodes, ADR 0037); next is block Ґ, 5.8 (see `docs/ROADMAP.md`; architecture: `docs/architecture.md`).
+Current step: **Step 5: Kubernetes** is done in its first pass: the stores in the cluster (ADR
+0034), autoscaling (ADR 0036), placement over the nodes (ADR 0037), observability in the cluster
+(5.8, ADR 0038); next is step 6 (see `docs/ROADMAP.md`, `docs/ROADMAP-6.md`; architecture:
+`docs/architecture.md`).
 Four services: `services/api` (this file), `services/payments`, `services/inventory` and
 `services/notifications` (their own decisions: `services/payments/CLAUDE.md`,
 `services/inventory/CLAUDE.md`, `services/notifications/CLAUDE.md`). They share
@@ -50,11 +51,11 @@ idempotency-key: required       # on POST /orders and POST /orders/{id}/place on
 validation: class-validator
 swagger-prod: off
 async-push: poll
-logs: stdout                    # JSON lines, pino behind LOGGER, correlationId from CLS (ADR 0023), traceId + spanId of the active span; to Loki by the agent `alloy` in a container, by OTLP under `pnpm dev` (OTEL_LOGS_EXPORTER, ADR 0026); LOG_LEVEL, LOG_PRETTY
+logs: stdout                    # JSON lines, pino behind LOGGER, correlationId from CLS (ADR 0023), traceId + spanId of the active span; to Loki by the agent `alloy` in a container (in the cluster one on every node, ADR 0038), by OTLP under `pnpm dev` (OTEL_LOGS_EXPORTER, ADR 0026); LOG_LEVEL, LOG_PRETTY
 traces: otlp                    # the SDK is a preload (`node --require ./dist/instrumentation.js`); OTEL_EXPORTER_OTLP_ENDPOINT unset = off (ADR 0025)
 metrics-endpoint: port          # GET /metrics on METRICS_PORT of every process (9464 api, 9465 worker; 0 = off), pulled by Prometheus (ADR 0027)
 health: terminus                # /health/live, /health/ready: the api on API_PORT, the worker on HEALTH_PORT, which serves nothing else (ADR 0032)
-deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in it too, by operators (ADR 0034); autoscaled and spread (ADR 0036, 0037); Mailpit, fake-psp, lgtm in compose
+deploy: kubernetes              # local kind cluster, Kustomize in k8s/ (ADR 0029, 0030); the stores in it too, by operators (ADR 0034); autoscaled and spread (ADR 0036, 0037); an observability stack of its own (ADR 0038); Mailpit, fake-psp in compose
 tracker: none
 merge: merge-commit
 testing: vitest                 # projects unit + e2e; test levels per requirement in docs/requirements.md
@@ -100,11 +101,12 @@ pnpm test:system       # the four services from their images in compose project 
 pnpm test:migrations   # guard + fresh + drift (migrate diff) + upgrade on base seed (Testcontainers)
 pnpm test:rules        # promtool on the SLO recording rules (devtools/observability/rules; Docker)
 pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50, --api <k8s:url>)
-pnpm k8s:infra         # mailpit, lgtm, fake-psp: what the cluster takes from compose
+pnpm k8s:infra         # mailpit, fake-psp: what the cluster takes from compose
 pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway, cloud-provider-kind, metrics-server, KEDA and the operators of the stores, created or started; k8s:stop keeps it and its data, k8s:down deletes both (devtools/k8s)
-pnpm k8s:deploy        # images → registry, the stores (waited for), migration Jobs, the five Deployments from k8s/ (namespace oms), 3 copies of every queue; k8s:images, k8s:diff; needs k8s:infra + k8s:up
+pnpm k8s:deploy        # images → registry, the observability stack, the stores (both waited for), migration Jobs, the five Deployments from k8s/ (namespace oms), 3 copies of every queue; k8s:images, k8s:diff; needs k8s:infra + k8s:up
 pnpm k8s:seed          # the seeds as Jobs from the images of the last deploy: the stores of the cluster start empty
 pnpm k8s:failover      # orders while a store dies, then the account: lost, done twice, charged twice (-- --target postgres | switchover | node | rabbitmq | redis | payments, --force)
+pnpm k8s:grafana       # Grafana of the cluster on http://localhost:3001 while it runs (the port of `lgtm`: stop that one first)
 pnpm k8s:url           # where the API of the cluster is reached from this machine: the port is another at every start
 pnpm k8s:load          # a steady stream through the Gateway: what it got, and from which pod (-- --rate 40, --seconds 20, --restart: during a rolling update)
 pnpm k8s:check         # k8s/ builds, is valid (kubeconform) and keeps our rules; Docker, no cluster
@@ -597,6 +599,26 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
   - `k8s:down` deletes the data; `k8s:stop` keeps it. No backup: a replica keeps no copy of
     what was deleted;
   - the data of the cluster is not the data of compose: `pnpm k8s:seed` once on a new cluster.
+- **The cluster has an observability stack of its own** (ADR 0038;
+  `overlays/local/observability`, namespace `observability`, `devtools/k8s/observability.mjs`).
+  `lgtm` is for `pnpm dev` and the `app` profile. Consequences:
+  - the dashboards, the alert and the rules are one copy for both, in `devtools/observability`: a new
+    file there is a line of its `kustomization.yaml` (`k8s:check`). A query has to work with and
+    without `pod` and `node`: never select on them, group by them;
+  - Prometheus finds a pod by its port `metrics`: a new process needs the port, not a target. A new
+    exporter is a job of `prometheus.config.yaml` with a `keep` list of its metrics;
+  - `pod` and `node` are labels in Prometheus, structured metadata in Loki (`k8s_pod_name`,
+    `k8s_node_name`) and attributes of the resource in Tempo (`k8s.pod.name`, `k8s.node.name`). In
+    Loki never a label: the one label stays `service_name`;
+  - a span is told its pod by the process (`pod-defaults/telemetry.yaml`). No service reads those
+    variables, and none is a setting of `env.schema.ts`;
+  - every store says how long it keeps, and has a limit of its size or of its rate; traces are kept
+    at least as long as lines, metrics longer than the longest window of `slo.yaml` (`k8s:check`);
+  - who is root, who mounts a path of the node and who has a token of the API server is a list in
+    `check.mjs`. A new name there is a decision for the ADR;
+  - the field names of the log pipeline are in two files, `devtools/alloy/config.alloy` and
+    `alloy.config.alloy` of the overlay: a change in one is made in the other;
+  - Grafana has no disk here: what is made in the UI is gone with its pod.
 - **The way in is the Gateway API** (ADR 0031; Envoy Gateway and cloud-provider-kind,
   `devtools/k8s/addons.mjs`; the Gateway in `overlays/local/platform`, the HTTPRoute in
   `base/api`). Consequences:
