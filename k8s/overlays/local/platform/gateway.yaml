@@ -33,6 +33,30 @@ metadata:
   name: public
   namespace: oms
 spec:
+  # A line for every request, taken to Loki as the lines of the processes are (docs/adr/0038).
+  # The one of a request no copy answered is in no other log. The names are the ones of our
+  # own lines; the path has no query: what a person searched for is not ours to keep
+  telemetry:
+    accessLog:
+      settings:
+        - format:
+            type: JSON
+            json:
+              time: '%START_TIME%'
+              msg: request
+              method: '%REQ(:METHOD)%'
+              path: '%PATH(NQ:ORIG_OR_PATH)%'
+              status: '%RESPONSE_CODE%'
+              durationMs: '%DURATION%'
+              # why Envoy answered by itself (UF: no connection, UH: no copy that works)
+              flags: '%RESPONSE_FLAGS%'
+              attempts: '%UPSTREAM_REQUEST_ATTEMPT_COUNT%'
+              # the copy that was asked
+              upstream: '%UPSTREAM_HOST%'
+              correlationId: '%RESP(X-CORRELATION-ID)%'
+          sinks:
+            - type: File
+              file: { path: /dev/stdout }
   provider:
     type: Kubernetes
     kubernetes:
