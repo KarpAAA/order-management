@@ -1608,3 +1608,40 @@ one that waits, nothing for one with a lock of one), never to none for a process
 is its consumer, a ceiling for what waits on a provider, no number in the manifest of what an
 autoscaler counts, the spread and the tolerations of every Deployment, a budget from two copies,
 and a retry of the proxy on the failure of a connection only.
+
+## 36. A signal says which copy it is from
+
+Step 5.8 · 2026-12-22 · Status: open
+
+**Conventions say:** `ops/logging.md`, `ops/metrics.md` and `ops/tracing.md` name the service and
+the process of a signal. Which copy it came from, on which node, and who finds a copy that has just
+started, is not said.
+
+**What we did:** a process with several copies has `pod` and `node` on all three signals, and no
+service has code for it (ADR 0038):
+
+- metrics: Prometheus finds every pod by a port called `metrics`; `pod` and `node` are labels;
+- logs: the agent of the node adds them as structured metadata, never as labels;
+- traces: attributes of the resource, from the Downward API through `OTEL_RESOURCE_ATTRIBUTES`;
+- a shared dashboard groups by them and never selects on them: under `pnpm dev` they are not there;
+- every store of signals says how long it keeps, and has a limit of its size or of its rate.
+
+**Why:** with two copies "the api is slow" is half a sentence. A list of targets is wrong after the
+first rollout, and `pod` as a label of Loki is a new stream at every rollout.
+
+**Assessment:** good and general for every project with `deploy: kubernetes`.
+
+**Example:**
+
+```yaml
+env:
+  - name: POD_NAME
+    valueFrom: { fieldRef: { fieldPath: metadata.name } }
+  - name: NODE_NAME
+    valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+  - name: OTEL_RESOURCE_ATTRIBUTES
+    value: k8s.pod.name=$(POD_NAME),k8s.node.name=$(NODE_NAME)
+```
+
+**Proposed change:** the same `ops/kubernetes.md` as in §35: the port `metrics`, the two names on
+each signal and where each of them lives, and an end for whatever is kept.
