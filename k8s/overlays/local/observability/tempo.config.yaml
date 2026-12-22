@@ -1,0 +1,30 @@
+# Tempo as one process (docs/adr/0038): the traces of a week, on its own disk.
+server:
+  http_listen_port: 3200
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        http: { endpoint: 0.0.0.0:4318 }
+storage:
+  trace:
+    backend: local
+    wal: { path: /var/tempo/wal }
+    local: { path: /var/tempo/blocks }
+# As long as the log lines are kept (loki.config.yaml): the button of a line leads somewhere for
+# as long as there is a line. The scheduler decides what is old, the worker deletes it.
+backend_scheduler:
+  provider:
+    compaction:
+      compaction: { block_retention: 168h }
+backend_worker:
+  compaction: { block_retention: 168h }
+overrides:
+  defaults:
+    ingestion:
+      # There is no limit of the disk in Tempo: this rate for all of the retention is the most it
+      # can hold (docs/adr/0038). What is above it is refused, and the Collector tries again
+      rate_limit_bytes: 2000000
+      burst_size_bytes: 20000000
+usage_report:
+  reporting_enabled: false
