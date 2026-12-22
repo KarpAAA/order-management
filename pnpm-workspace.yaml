@@ -18,11 +18,16 @@ patchedDependencies:
   # with " ", so the perTest filter selected no test and every mutant "survived". Drop the
   # patch once the runner supports Vitest 5.
   '@stryker-mutator/vitest-runner@10.0.0': patches/@stryker-mutator__vitest-runner@10.0.0.patch
-# prisma 7.10 pins mysql2 3.15.3 (GHSA-3f6p-5ww8-9rcr, GHSA-rgwj-5xj2-c3m3). Same major, only the
-# MySQL driver of the Prisma CLI uses it and this project is Postgres-only. Drop once prisma ships
-# mysql2 >= 3.23.1.
+# Versions a parent pins and that have a known vulnerability: the fixed one, same major. Drop each
+# once its parent ships it.
+#   mysql2  prisma 7.10 pins 3.15.3 (GHSA-3f6p-5ww8-9rcr, GHSA-rgwj-5xj2-c3m3, GHSA-f763-mv98-7rv9).
+#           Only the MySQL driver of the Prisma CLI uses it and this project is Postgres-only.
+#   effect  @prisma/config 7.10 pins 3.20.0 (GHSA-7589-6fvf-x4pw). The Prisma CLI only.
+#   multer  @nestjs/platform-express 12.1 pins 2.4.0 (GHSA-q7qp-rjg7-q26m).
 overrides:
-  mysql2: ^3.23.1
+  mysql2: ^3.25.0
+  effect: ^3.22.1
+  multer: ^2.5.0
 # Audit exceptions live in package.json → pnpm.auditConfig (pnpm 10.10 reads them only there):
 #   GHSA-ggr8-5vv4-36mx  deepmerge-ts < 8 via @prisma/config: stack exhaustion on recursive object
 #   graphs. It only merges our own prisma.config.ts, never request data; the fix is a major prisma
