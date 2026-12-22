@@ -1,12 +1,19 @@
 // `pnpm k8s:check`: what can be said about the manifests without a cluster (docs/adr/0030).
 // They build, they are valid objects of the Kubernetes version of devtools/k8s/kind.yaml, and
 // the rules of this project hold. Runs in the CI job `static`.
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { globSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 
-import { parseAllDocuments } from 'yaml';
+import { parse, parseAllDocuments } from 'yaml';
 
-import { ensureSecrets, IMAGES, PLATFORM, STORES, writeRelease } from './release.mjs';
+import {
+  ensureSecrets,
+  IMAGES,
+  OBSERVABILITY,
+  PLATFORM,
+  STORES,
+  writeRelease,
+} from './release.mjs';
 import { attempt, KUBECTL, read, ROOT } from './shell.mjs';
 
 const KUBECONFORM = 'ghcr.io/yannh/kubeconform:v0.7.0';
@@ -24,8 +31,8 @@ const release = writeRelease(
   new Map([...IMAGES.keys()].map((image) => [image, 'check'])),
   '.check',
 );
-const rendered = [PLATFORM, STORES, release.migrations, release.services].map((path) =>
-  read(KUBECTL, ['kustomize', path]),
+const rendered = [PLATFORM, STORES, OBSERVABILITY, release.migrations, release.services].map(
+  (path) => read(KUBECTL, ['kustomize', path]),
 );
 
 const { status } = attempt(
@@ -45,7 +52,12 @@ const { status } = attempt(
 );
 if (status !== 0) process.exit(status ?? 1);
 
-const objects = rendered.flatMap((text) => parseAllDocuments(text).map((doc) => doc.toJS()));
+const all = rendered.flatMap((text) => parseAllDocuments(text).map((doc) => doc.toJS()));
+/** What watches is made by others and has rules of its own, at the end of this file. */
+const STACK_NAMESPACE = 'observability';
+const isOfStack = ({ metadata }) => metadata.namespace === STACK_NAMESPACE;
+const objects = all.filter((o) => !isOfStack(o));
+const stack = all.filter(isOfStack);
 const problems = [];
 const expect = (ok, problem) => ok || problems.push(problem);
 
@@ -54,6 +66,9 @@ const settingsOf = (service) => {
   const source = readFileSync(join(ROOT, 'services', service, 'src/config/env.schema.ts'), 'utf8');
   return new Set([...source.matchAll(/^ {2}([A-Z][A-Z0-9_]+):/gm)].map((match) => match[1]));
 };
+
+/** Read by the SDK of OpenTelemetry, not by a service (components/pod-defaults/telemetry.yaml). */
+const TELEMETRY_KEYS = ['POD_NAME', 'POD_NAMESPACE', 'NODE_NAME', 'OTEL_RESOURCE_ATTRIBUTES'];
 
 /** `localhost:5001/oms-payments:check` → payments */
 const serviceOf = (image) => IMAGES.get(image.replace(/^.*\//, '').replace(/:.*$/, ''))?.service;
@@ -104,7 +119,9 @@ for (const { kind, metadata, spec } of objects) {
     expect(!keys.includes('DATABASE_ADMIN_URL'), `${at}: gets the owner of the tables`);
     // a setting nobody reads is a misspelt one: zod ignores it and takes the default
     const known = settingsOf(service);
-    for (const key of keys) expect(known.has(key), `${at}: ${key} is not in env.schema.ts`);
+    for (const key of keys.filter((name) => !TELEMETRY_KEYS.includes(name))) {
+      expect(known.has(key), `${at}: ${key} is not in env.schema.ts`);
+    }
   }
 
   if (kind === 'Deployment') {
@@ -115,6 +132,15 @@ for (const { kind, metadata, spec } of objects) {
         app.ports.some(({ name }) => name === port),
         `${at}: ${probe} asks a port it does not have`,
       );
+    }
+    // how Prometheus finds a process: with no such port it is silently not read
+    expect(
+      app.ports.some(({ name }) => name === 'metrics'),
+      `${at}: has no port called metrics`,
+    );
+    const attributes = app.env?.find(({ name }) => name === 'OTEL_RESOURCE_ATTRIBUTES')?.value;
+    for (const attribute of ['k8s.pod.name', 'k8s.node.name']) {
+      expect(attributes?.includes(`${attribute}=`), `${at}: its spans have no ${attribute}`);
     }
     // a restart does not bring back what is somewhere else
     expect(app.livenessProbe?.httpGet?.path === '/health/live', `${at}: liveness asks too much`);
@@ -218,9 +244,10 @@ for (const { metadata, spec } of budgets) {
   expect(found, `PodDisruptionBudget ${metadata.name}: its selector finds no pod`);
 }
 
-/** The names something in the namespace answers to: ours, and the ones the operators make. */
+/** The names something answers to: ours, the ones the operators make, `<name>.<namespace>`. */
 const hosts = new Set(
-  objects.flatMap(({ kind, metadata: { name } }) => {
+  all.flatMap(({ kind, metadata: { name, namespace } }) => {
+    if (namespace === STACK_NAMESPACE) return kind === 'Service' ? [`${name}.${namespace}`] : [];
     if (['Service', 'Pooler', 'RabbitmqCluster'].includes(kind)) return [name];
     if (kind === 'Cluster') return ['rw', 'ro', 'r'].map((suffix) => `${name}-${suffix}`);
     return [];
@@ -280,10 +307,11 @@ for (const { kind, metadata, spec } of objects) {
   expect(spec.affinity?.podAntiAffinityType === 'required', `${at}: two copies on one node`);
 }
 
-for (const { kind, metadata, spec } of objects) {
+for (const { kind, metadata, spec } of all) {
   if (kind !== 'Service' || spec.type === 'ExternalName') continue;
-  const found = objects.some(
+  const found = all.some(
     (o) =>
+      o.metadata.namespace === metadata.namespace &&
       ['Deployment', 'StatefulSet'].includes(o.kind) &&
       Object.entries(spec.selector).every(
         ([key, value]) => o.spec.template.metadata.labels[key] === value,
@@ -339,8 +367,114 @@ for (const { kind, metadata, spec } of objects) {
   expect(retryOn?.triggers?.length > 0, `${at}: sends again on anything`);
 }
 
+// ── the observability stack (docs/adr/0038)
+
+/** Who may do what the others may not, and why. A new name here is a decision. */
+const ASKS_THE_API_SERVER = ['alloy', 'kube-state-metrics', 'prometheus'];
+/** The files of the logs belong to root. */
+const IS_ROOT = ['alloy'];
+const READS_THE_NODE = ['alloy'];
+
+for (const { kind, metadata, spec } of stack) {
+  if (!['Deployment', 'StatefulSet', 'DaemonSet'].includes(kind)) continue;
+  const { name } = metadata;
+  const at = `${kind} ${name}`;
+  const pod = spec.template.spec;
+  expect(pod.enableServiceLinks === false, `${at}: enableServiceLinks is not false`);
+  expect(
+    pod.automountServiceAccountToken === ASKS_THE_API_SERVER.includes(name),
+    `${at}: the token of the API server is not as in ASKS_THE_API_SERVER`,
+  );
+  expect(
+    IS_ROOT.includes(name) || pod.securityContext?.runAsNonRoot === true,
+    `${at}: may run as root`,
+  );
+  if (kind === 'StatefulSet') expect(spec.volumeClaimTemplates?.length, `${at}: keeps nothing`);
+  for (const volume of pod.volumes ?? []) {
+    if (volume.hostPath) expect(READS_THE_NODE.includes(name), `${at}: mounts a path of the node`);
+    if (volume.configMap) {
+      const found = stack.some(
+        (o) => o.kind === 'ConfigMap' && o.metadata.name === volume.configMap.name,
+      );
+      expect(found, `${at}: reads a ConfigMap that is not made`);
+    }
+  }
+  for (const { image, resources, securityContext, volumeMounts = [] } of pod.containers) {
+    expect(/:v?\d+\.\d+\.\d+$/.test(image), `${at}: ${image} is not one version`);
+    expect(securityContext?.readOnlyRootFilesystem === true, `${at}: may write to its image`);
+    expect(securityContext?.capabilities?.drop?.includes('ALL'), `${at}: has capabilities`);
+    expect(resources?.requests?.cpu && resources.requests.memory, `${at}: requests are missing`);
+    expect(resources?.limits?.memory, `${at}: no limit of memory`);
+    expect(!resources?.limits?.cpu, `${at}: has a limit of CPU`);
+    const logs = volumeMounts.find(({ mountPath }) => mountPath.startsWith('/var/log'));
+    expect(!logs || logs.readOnly === true, `${at}: may write to the logs of the node`);
+  }
+}
+
+// it looks and changes nothing, and it sees no secret
+for (const { kind, metadata, rules } of all) {
+  if (kind !== 'ClusterRole') continue;
+  const at = `ClusterRole ${metadata.name}`;
+  for (const { resources, verbs } of rules) {
+    expect(
+      verbs.every((verb) => ['get', 'list', 'watch'].includes(verb)),
+      `${at}: may change ${resources}`,
+    );
+    for (const closed of ['*', 'secrets', 'configmaps']) {
+      expect(!resources.includes(closed), `${at}: may read ${closed}`);
+    }
+  }
+}
+
+/** The configuration a component of the stack reads. */
+const configOf = (component, file) => {
+  const map = stack.find(
+    ({ kind, metadata }) =>
+      kind === 'ConfigMap' && metadata.name.startsWith(`${component}-config-`),
+  );
+  return parse(map.data[file]);
+};
+/** `35d`, `168h` → hours */
+const hours = (text) => {
+  const [, count, unit] = String(text).match(/^(\d+)([hdw])$/) ?? [];
+  return Number(count) * { h: 1, d: 24, w: 168 }[unit];
+};
+
+// everything that is kept is kept for a time that is said, and has a limit of its size or its rate
+const flags = stack.find((o) => o.kind === 'StatefulSet' && o.metadata.name === 'prometheus').spec
+  .template.spec.containers[0].args;
+const flag = (name) => flags.find((arg) => arg.startsWith(`--${name}=`))?.split('=')[1];
+const slo = readFileSync(join(ROOT, 'devtools/observability/rules/slo.yaml'), 'utf8');
+const longest = Math.max(...[...slo.matchAll(/\[(\d+[dw])\]/g)].map(([, window]) => hours(window)));
+expect(
+  hours(flag('storage.tsdb.retention.time')) >= longest,
+  `Prometheus: keeps less than the ${longest} h a rule of slo.yaml looks back`,
+);
+expect(flag('storage.tsdb.retention.size'), 'Prometheus: has no limit of its size');
+
+const loki = configOf('loki', 'loki.yaml');
+const lines = hours(loki.limits_config?.retention_period);
+expect(lines > 0, 'Loki: does not say how long it keeps a line');
+expect(loki.compactor?.retention_enabled === true, 'Loki: deletes nothing');
+expect(loki.limits_config?.ingestion_rate_mb > 0, 'Loki: has no limit of its rate');
+
+const tempo = configOf('tempo', 'tempo.yaml');
+const traces = hours(tempo.backend_worker?.compaction?.block_retention);
+const planned = tempo.backend_scheduler?.provider?.compaction?.compaction?.block_retention;
+expect(traces > 0, 'Tempo: does not say how long it keeps a trace');
+expect(hours(planned) === traces, 'Tempo: its scheduler and its worker keep a trace differently');
+expect(tempo.overrides?.defaults?.ingestion?.rate_limit_bytes > 0, 'Tempo: no limit of its rate');
+// the button of a line would lead to a trace that is gone
+expect(traces >= lines, 'Tempo: keeps a trace for less than Loki keeps its lines');
+
+// a file nobody lists is a dashboard the cluster does not have, and nothing says so
+const dashboards = stack.find(({ metadata }) => metadata.name.startsWith('grafana-dashboards-'));
+for (const file of globSync(join(ROOT, 'devtools/observability/grafana/dashboards/*.json'))) {
+  expect(dashboards.data[basename(file)], `${basename(file)}: not in devtools/observability/`);
+}
+
 if (problems.length > 0) {
   console.error(problems.map((problem) => `✖ ${problem}`).join('\n'));
   process.exit(1);
 }
-console.log(`${objects.length} objects, the rules hold`);
+console.log(`${all.length} objects, the rules hold`);
