@@ -138,6 +138,22 @@ async function manifestOf(reference) {
   return response.ok ? { base, body: await response.json() } : undefined;
 }
 
+/** Whether the registry has this image. */
+export const inRegistry = async (reference) => (await manifestOf(reference)) !== undefined;
+
+/** Versions no tag names: a tag that was pushed again with another content leaves one. */
+function untagged() {
+  const script = [
+    `for name in ${REPOSITORIES}/*/_manifests; do`,
+    '  for link in "$name"/revisions/sha256/*/link; do',
+    '    [ -e "$link" ] || continue',
+    '    grep -qxF "$(cat "$link")" "$name"/tags/*/current/link 2>/dev/null || echo "$link"',
+    '  done',
+    'done',
+  ].join('\n');
+  return lines(docker('exec', REGISTRY_NAME, 'sh', '-c', script)).length;
+}
+
 /**
  * Deletes the tags and what only they needed. A tag that is deleted frees nothing by itself, the
  * collection does. The registry is stopped meanwhile: nothing can be pushed, and its memory of the
@@ -241,8 +257,9 @@ function nodeImages(node, keep) {
 
 export async function cleanImages({ dryRun = false } = {}) {
   const keep = kept();
-  const inRegistry = await registryTags();
-  const registryDrop = inRegistry.filter((name) => isOurs(name) && !keep.has(name));
+  const pushed = await registryTags();
+  const nameless = untagged();
+  const registryDrop = pushed.filter((name) => isOurs(name) && !keep.has(name));
   const before = registrySize();
   const places = [
     {
@@ -254,14 +271,17 @@ export async function cleanImages({ dryRun = false } = {}) {
     ...nodeNames().map((node) => ({
       place: node,
       images: nodeImages(node, keep),
-      remove: (image) => docker('exec', node, 'crictl', 'rmi', image.id),
+      // a node that is busy needs more than the 2 s crictl waits by itself
+      remove: (image) => docker('exec', node, 'crictl', '--timeout', '60s', 'rmi', image.id),
     })),
   ];
 
   if (dryRun) {
     console.log('stays:');
     for (const [reference, reason] of [...keep].sort()) console.log(`  ${reference}  (${reason})`);
-    console.log(`\nregistry (${gigabytes(before)}), goes: ${registryDrop.length} tags`);
+    console.log(
+      `\nregistry (${gigabytes(before)}), goes: ${registryDrop.length} tags, ${nameless} with no tag`,
+    );
     for (const reference of registryDrop) console.log(`  ${reference}`);
     for (const { place, images } of places) {
       const drop = images.filter(({ stays }) => !stays);
@@ -271,21 +291,32 @@ export async function cleanImages({ dryRun = false } = {}) {
     return;
   }
 
-  if (registryDrop.length > 0) {
+  if (registryDrop.length + nameless > 0) {
     const gone = new Set(registryDrop);
     await cleanRegistry(
       registryDrop,
-      inRegistry.filter((reference) => !gone.has(reference)),
+      pushed.filter((reference) => !gone.has(reference)),
     );
   }
   const report = (place, count, was, is) =>
     console.log(`${place}: ${count} removed, ${gigabytes(was)} → ${gigabytes(is)}`);
-  report('registry', registryDrop.length, before, registrySize());
+  report('registry', registryDrop.length + nameless, before, registrySize());
+  const failed = [];
   for (const { place, images, remove } of places) {
     const drop = images.filter(({ stays }) => !stays);
-    for (const image of drop) remove(image);
-    report(place, drop.length, total(images), total(images) - total(drop));
+    const removed = drop.filter((image) => {
+      try {
+        remove(image);
+        return true;
+      } catch (error) {
+        failed.push(`${place}, ${image.names.join(', ')}: ${error.message}`);
+        return false;
+      }
+    });
+    report(place, removed.length, total(images), total(images) - total(removed));
   }
+  // one image that stays for now is no reason to leave the others; the next clean-up takes it
+  if (failed.length > 0) throw new Error(failed.join('\n'));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

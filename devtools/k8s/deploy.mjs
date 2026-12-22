@@ -12,7 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseAllDocuments } from 'yaml';
 
 import { addressOf } from './addons.mjs';
-import { cleanImages, lockImages } from './images.mjs';
+import { cleanImages, inRegistry, lockImages } from './images.mjs';
 import { applyObservability, waitForObservability } from './observability.mjs';
 import { DEPLOYMENTS, ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
 import {
@@ -44,18 +44,30 @@ const GATEWAY_DEADLINE_MS = 60_000;
  * that are in no commit the content itself is in the tag.
  */
 function tagOf(imageId) {
-  const commit = read('git', ['rev-parse', '--short=10', 'HEAD']);
-  const dirty = read('git', ['status', '--porcelain']) !== '';
+  const { commit, dirty } = tree();
   return dirty ? `${commit}-${imageId.replace('sha256:', '').slice(0, 10)}` : commit;
 }
 
+const tree = () => ({
+  commit: read('git', ['rev-parse', '--short=10', 'HEAD']),
+  dirty: read('git', ['status', '--porcelain']) !== '',
+});
+
 /** Image → the tag it was pushed with. */
-function buildAndPush() {
+async function buildAndPush() {
   lockImages();
   const tags = new Map();
+  const { commit, dirty } = tree();
   for (const [image, { service, stage }] of IMAGES) {
     console.log(`
 == ${image}`);
+    // Built again without the cache, which Docker empties by itself, the same commit gives other
+    // bytes: the tag would move to them, and what the pods run would have no name (docs/adr/0029)
+    if (!dirty && (await inRegistry(`${REGISTRY}/${image}:${commit}`))) {
+      console.log(`${commit} is in the registry already`);
+      tags.set(image, commit);
+      continue;
+    }
     const built = `${image}:k8s`;
     run('docker', [
       ...['build', '--file', `services/${service}/Dockerfile`, '--target', stage],
@@ -136,7 +148,7 @@ function tellAndExit(jobs) {
 
 async function deploy() {
   ensureSecrets();
-  const release = writeRelease(buildAndPush());
+  const release = writeRelease(await buildAndPush());
   console.log('\n== namespace, names and the way in');
   kubectl(['apply', '--kustomize', PLATFORM]);
   console.log('\n== observability');

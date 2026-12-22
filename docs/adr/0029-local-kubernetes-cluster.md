@@ -97,6 +97,15 @@ machine, and the containerd of every node that ever ran one.
 - Pushing and removing hold one lock (`k8s/.release/images.lock`): a second deploy is refused and
   not mixed in.
 - After it every image that stays is read again, with each of its layers.
+- **An image of a clean commit that is in the registry is not built again.** Docker keeps 20 GB of
+  build cache for all projects and then forgets: the second of two deploys in a row built payments
+  anew, other bytes went under the same tag, and the registry grew by 1 GB with nothing to delete
+  by name. The clean-up takes such versions without a tag too.
+- An image that cannot be removed is told and left for the next clean-up. The deploy stays a success.
+
+Measured: the registry from 17.2 to 2.3 GB, 2.8 with the version before. A pod moved to a node
+without its image pulled it in 12 s, and `rollout undo` of the api found the version before.
+
 - Only the names of `devtools/k8s/release.mjs`: no other image, no volume, and not the build cache,
   which is what makes the next build short.
 
