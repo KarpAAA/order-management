@@ -26,6 +26,7 @@ export const DEPLOYMENTS = ['api', 'worker', 'payments', 'inventory', 'notificat
 const LOCAL = join(ROOT, 'k8s', 'overlays', 'local');
 export const PLATFORM = join(LOCAL, 'platform');
 export const STORES = join(LOCAL, 'stores');
+export const OBSERVABILITY = join(LOCAL, 'observability');
 
 const keysOf = (path) =>
   readFileSync(path, 'utf8')

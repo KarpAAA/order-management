@@ -1,7 +1,8 @@
-// From the code to the local cluster (docs/adr/0030). Needs `pnpm infra:up` and `pnpm k8s:up`.
+// From the code to the local cluster (docs/adr/0030). Needs `pnpm k8s:infra` and `pnpm k8s:up`.
 //
 //   pnpm k8s:images    build the images and push them to the registry
-//   pnpm k8s:deploy    the same, then: namespace → stores → migrations → the processes
+//   pnpm k8s:deploy    the same, then: namespace → observability → stores → migrations → the
+//                      processes
 //   pnpm k8s:seed      the dev data of the seeds, into the stores of the cluster
 //   pnpm k8s:diff      what the last release would change in the cluster now
 //   pnpm k8s:url       where the API is reached from this machine
@@ -11,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseAllDocuments } from 'yaml';
 
 import { addressOf } from './addons.mjs';
+import { applyObservability, waitForObservability } from './observability.mjs';
 import { DEPLOYMENTS, ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
 import {
   attemptKubectl,
@@ -135,8 +137,11 @@ async function deploy() {
   const release = writeRelease(buildAndPush());
   console.log('\n== namespace, names and the way in');
   kubectl(['apply', '--kustomize', PLATFORM]);
+  console.log('\n== observability');
+  applyObservability();
   console.log('\n== stores');
   applyStores();
+  waitForObservability();
   console.log('\n== migrations');
   await migrate(release.migrations);
   console.log('\n== processes');
