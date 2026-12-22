@@ -1,0 +1,35 @@
+# Loki as one process (docs/adr/0038): the lines of a week, on its own disk.
+auth_enabled: false
+server:
+  http_listen_port: 3100
+common:
+  path_prefix: /loki
+  replication_factor: 1
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  ring:
+    kvstore: { store: inmemory }
+schema_config:
+  configs:
+    - from: 2020-10-24
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      # retention needs an index of a day
+      index: { prefix: index_, period: 24h }
+limits_config:
+  # as long as the traces (tempo.config.yaml)
+  retention_period: 168h
+  # There is no limit of the disk in Loki: this rate for all of the retention is the most it can
+  # hold (docs/adr/0038). What is above it is refused, and Alloy sends it again
+  ingestion_rate_mb: 1
+  ingestion_burst_size_mb: 8
+# without it nothing is ever deleted, whatever the period says
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+analytics:
+  reporting_enabled: false
