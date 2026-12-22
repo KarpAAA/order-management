@@ -75,8 +75,30 @@ The machine is Windows with Docker Desktop on WSL 2. It has 31 GB, of which WSL 
 - `host.docker.internal` is a name of Docker Desktop. On a Linux machine it does not exist
   for the nodes of kind, and the aliases of 5.2 would need an address. It ends with 5.5.
 - The registry has no cleanup: every build adds its layers to the volume `oms-registry-data`.
+  (Closed, 2026-12-22: below.)
 - 1.32 of kubectl still answers when a person types `kubectl`, unless they change the order
   of the PATH.
+
+## Addition (2026-12-22): the images of old releases
+
+Every deploy left its images in three places: the registry (15 GB by then), the Docker of the
+machine, and the containerd of every node that ever ran one.
+
+- `devtools/k8s/images.mjs` removes them from all three by one rule. **What stays**: the images of
+  the last deploy (the processes and the migrations), the ones a pod uses, and the version before,
+  for `rollout undo`. The migrations of the version before do not stay: an undo runs none.
+- **It is the last step of `pnpm k8s:deploy`**, and `pnpm k8s:images-clean` by itself
+  (`-- --dry-run` tells what would go). A deploy that failed ends before it and removes nothing.
+- **In the registry a tag that is deleted frees nothing**: the layers go with
+  `registry garbage-collect --delete-untagged`. A push at that moment would lose the layers that no
+  image names yet, so the registry is stopped meanwhile and started again. That also empties its
+  memory of the layers it had: it would tell the next push that a deleted layer is still there.
+  A pod that wants an image in those seconds is refused and asks again.
+- Pushing and removing hold one lock (`k8s/.release/images.lock`): a second deploy is refused and
+  not mixed in.
+- After it every image that stays is read again, with each of its layers.
+- Only the names of `devtools/k8s/release.mjs`: no other image, no volume, and not the build cache,
+  which is what makes the next build short.
 
 ## What 5.2 starts from
 

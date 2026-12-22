@@ -10,11 +10,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { installGateway, startProvider, stopProvider } from './addons.mjs';
 import { installAutoscaling } from './autoscaling.mjs';
+import { REGISTRY_IMAGE, REGISTRY_NAME } from './images.mjs';
 import { installOperators } from './operators.mjs';
 import { attempt, attemptKubectl, CLUSTER, kubectl, read, REGISTRY, ROOT, run } from './shell.mjs';
 
-const REGISTRY_NAME = 'oms-registry';
-const REGISTRY_IMAGE = 'registry:2.8.3';
 /** The network kind puts its nodes in. */
 const NETWORK = 'kind';
 

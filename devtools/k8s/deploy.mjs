@@ -2,7 +2,7 @@
 //
 //   pnpm k8s:images    build the images and push them to the registry
 //   pnpm k8s:deploy    the same, then: namespace → observability → stores → migrations → the
-//                      processes
+//                      processes → the images of old releases (images.mjs)
 //   pnpm k8s:seed      the dev data of the seeds, into the stores of the cluster
 //   pnpm k8s:diff      what the last release would change in the cluster now
 //   pnpm k8s:url       where the API is reached from this machine
@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseAllDocuments } from 'yaml';
 
 import { addressOf } from './addons.mjs';
+import { cleanImages, lockImages } from './images.mjs';
 import { applyObservability, waitForObservability } from './observability.mjs';
 import { DEPLOYMENTS, ensureSecrets, IMAGES, PLATFORM, writeRelease } from './release.mjs';
 import {
@@ -50,6 +51,7 @@ function tagOf(imageId) {
 
 /** Image → the tag it was pushed with. */
 function buildAndPush() {
+  lockImages();
   const tags = new Map();
   for (const [image, { service, stage }] of IMAGES) {
     console.log(`
@@ -155,6 +157,11 @@ async function deploy() {
   checkQueues();
   console.log('\n== the API');
   await url();
+  // the last step: whatever failed before it has ended the script, and nothing is removed
+  console.log('\n== images of old releases');
+  await cleanImages().catch((error) => {
+    console.error(`the deploy is done, the clean-up is not: ${error.message}`);
+  });
 }
 
 /** The address of the API. The port is published a moment after the Gateway is ready. */

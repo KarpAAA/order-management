@@ -103,7 +103,8 @@ pnpm test:rules        # promtool on the SLO recording rules (devtools/observabi
 pnpm demo:orders       # a client that keeps placing orders in the seeded workspace: traffic for the dashboards (-- --interval 250, --count 50, --api <k8s:url>)
 pnpm k8s:infra         # mailpit, fake-psp: what the cluster takes from compose
 pnpm k8s:up            # local kind cluster (4 nodes) + registry on 127.0.0.1:5001, Envoy Gateway, cloud-provider-kind, metrics-server, KEDA and the operators of the stores, created or started; k8s:stop keeps it and its data, k8s:down deletes both (devtools/k8s)
-pnpm k8s:deploy        # images → registry, the observability stack, the stores (both waited for), migration Jobs, the five Deployments from k8s/ (namespace oms), 3 copies of every queue; k8s:images, k8s:diff; needs k8s:infra + k8s:up
+pnpm k8s:deploy        # images → registry, the observability stack, the stores (both waited for), migration Jobs, the five Deployments from k8s/ (namespace oms), 3 copies of every queue, old images removed; k8s:images, k8s:diff; needs k8s:infra + k8s:up
+pnpm k8s:images-clean  # images of old releases out of the registry, Docker and the nodes; the last step of k8s:deploy (-- --dry-run lists them)
 pnpm k8s:seed          # the seeds as Jobs from the images of the last deploy: the stores of the cluster start empty
 pnpm k8s:failover      # orders while a store dies, then the account: lost, done twice, charged twice (-- --target postgres | switchover | node | rabbitmq | redis | payments, --force)
 pnpm k8s:grafana       # Grafana of the cluster on http://localhost:3001 while it runs (the port of `lgtm`: stop that one first)
@@ -551,6 +552,9 @@ service>`. An id is never a label: `trace_id`, `span_id`, `correlationId` and `c
     to a release of kind and is pinned by its digest;
   - a node does not share the Docker of the host: an image reaches it through the registry
     only, as `localhost:5001/<name>`;
+  - `devtools/k8s/images.mjs` removes the images of old releases: the last deploy, what a pod uses
+    and the version before stay (ADR 0029). The registry is stopped while it collects, and pushing
+    and removing hold one lock: a new script that pushes takes `lockImages()`;
   - never run `wsl --shutdown` or `k8s:memory` without a clear yes: both reach every project
     of the machine.
 - **The processes run in the cluster from `k8s/`** (ADR 0030; Kustomize: `base`,

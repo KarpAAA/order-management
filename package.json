@@ -32,6 +32,7 @@
     "k8s:memory": "node devtools/k8s/memory.mjs",
     "k8s:images": "node devtools/k8s/deploy.mjs images",
     "k8s:deploy": "node devtools/k8s/deploy.mjs deploy",
+    "k8s:images-clean": "node devtools/k8s/images.mjs",
     "k8s:seed": "node devtools/k8s/deploy.mjs seed",
     "k8s:diff": "node devtools/k8s/deploy.mjs diff",
     "k8s:url": "node devtools/k8s/deploy.mjs url",

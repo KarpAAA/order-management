@@ -441,7 +441,7 @@ both: stop those first.
 ```cmd
 pnpm k8s:infra     & rem mailpit and fake-psp: what the cluster still takes from compose
 pnpm k8s:up
-pnpm k8s:deploy    & rem images, the observability stack, the stores (waited for), the migrations, the processes, the address of the API
+pnpm k8s:deploy    & rem images, the observability stack, the stores (waited for), the migrations, the processes, the address of the API; then the images of old releases are removed
 pnpm k8s:seed      & rem once: the stores of the cluster start empty, this is the data of the seeds
 kubectl --context kind-oms -n oms get pods -o wide
 pnpm k8s:url       & rem the address again: the port is another after every k8s:stop
@@ -449,12 +449,13 @@ set DEMO_API_URL=http://127.0.0.1:<port>
 pnpm demo:orders -- --count 20
 ```
 
-| Command           | What                                                                        |
-| ----------------- | --------------------------------------------------------------------------- |
-| `pnpm k8s:images` | build and push only                                                         |
-| `pnpm k8s:diff`   | what the manifests would change in the cluster, with the tags last deployed |
-| `pnpm k8s:check`  | the manifests build, are valid and keep our rules; needs no cluster         |
-| `pnpm k8s:seed`   | the data of the seeds, by Jobs from the images of the last deploy           |
+| Command                 | What                                                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `pnpm k8s:images`       | build and push only                                                                                                  |
+| `pnpm k8s:images-clean` | remove the images of old releases from the registry, Docker and the nodes; `-- --dry-run` only lists them (ADR 0029) |
+| `pnpm k8s:diff`         | what the manifests would change in the cluster, with the tags last deployed                                          |
+| `pnpm k8s:check`        | the manifests build, are valid and keep our rules; needs no cluster                                                  |
+| `pnpm k8s:seed`         | the data of the seeds, by Jobs from the images of the last deploy                                                    |
 
 **The stores** (ADR 0034, in `k8s/overlays/local/stores`). CloudNativePG runs `postgres`, the
 database of the api: a primary and two replicas, a node each, and a commit waits until one
